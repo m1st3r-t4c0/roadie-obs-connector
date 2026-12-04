@@ -81,12 +81,16 @@ QJsonObject setText(const QJsonObject &command)
     return failed("no-such-source");
   QJsonObject result;
   const QString kind = QString::fromUtf8(obs_source_get_unversioned_id(source));
-  if (kind != QLatin1String("text_gdiplus") && kind != QLatin1String("text_ft2_source")) {
+  // 1.1.4: exeldro's Markdown source keeps its text in "text" too, and redraws when it changes.
+  const bool markdown = kind == QLatin1String("markdown_source");
+  if (kind != QLatin1String("text_gdiplus") && kind != QLatin1String("text_ft2_source") && !markdown) {
     result = failed("not-a-text-source");
   } else {
     obs_data_t *current = obs_source_get_settings(source);
-    // A text source reading from a file shows the file, so text set here would never appear.
-    const bool fromFile = obs_data_get_bool(current, "read_from_file") || obs_data_get_bool(current, "from_file");
+    // A text source reading from a file shows the file, so text set here would never appear. A
+    // Markdown source set to File (its "markdown_source" setting is 1) reloads the file over it.
+    const bool fromFile = markdown ? obs_data_get_int(current, "markdown_source") == 1
+                                   : obs_data_get_bool(current, "read_from_file") || obs_data_get_bool(current, "from_file");
     obs_data_release(current);
     if (fromFile) {
       result = failed("text-from-file");

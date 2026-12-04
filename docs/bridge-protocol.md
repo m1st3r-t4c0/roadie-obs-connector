@@ -158,7 +158,7 @@ seconds without one. A server not chosen under **Accept OBS changes from** is an
 |---|---|---|
 | 0.1.9 | `set-scene` | `scene`. Searches only `obs_frontend_get_scenes`, so it can never select a non-scene source. |
 | 0.3.0 | `set-source-visibility` | `scene`, `source`, `visible` |
-| 0.3.0 | `set-text` | `source`, `text`. Only a GDI+ or FreeType text source, and not one set to read from a file. |
+| 0.3.0 | `set-text` | `source`, `text`. Only a GDI+ or FreeType text source, or from 1.1.4 a Markdown source (`markdown_source`, exeldro's Markdown plugin), and not one set to read from a file. A Markdown source set to File (`markdown_source` setting 1) answers `text-from-file`. |
 | 0.3.0 | `set-mute` | `input`, `muted` |
 | 0.3.0 | `set-filter` | `source`, `filter`, `enabled` |
 | 1.0.0 | `take-screenshot` | `source`, `format` (`png` or `jpg`), `width` (16–1920). |

@@ -3,6 +3,16 @@
 Windows release packages (DLL, ZIP, checksums, build report) are checked in under
 [`releases/`](releases). Protocol details are in [docs/bridge-protocol.md](docs/bridge-protocol.md).
 
+## 1.1.4 — Roadie writes to Markdown sources
+
+- **Set OBS text now works on Markdown sources** from the Markdown plugin, as well as Text (GDI+)
+  and Text (FreeType 2). Roadie writes the step's text into the source, and the source draws it
+  with its own font, colors and CSS. Write the step's text in Markdown: a blank line starts a new
+  line on screen.
+- A Markdown source set to read a file still says it reads from a file, because the Markdown plugin
+  reloads the file over anything Roadie writes. Set it to Text in OBS.
+- **Update from the dock.** This release changes only the connector, so the Update button installs it.
+
 ## 1.1.3 — fewer crashes from the Roadie Signal dock
 
 - **Fixed: OBS could still crash on Windows while the dock page moved to another page** (Roadie
