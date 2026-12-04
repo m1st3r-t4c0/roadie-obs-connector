@@ -1,0 +1,8 @@
+37ac742a793ceca3c5e1a0e5dcb28c77d19564bb90d72dc58cf674614fc69157  roadie-signal.dll
+7f7efc1821f66d1c0a74ad0a0b3ebbccf12fae238d72d62c0daf251f787556b2  roadie-signal-core.dll
+a74023473a0d2b7ca67863d1f6a49b4422e6d1e36d3a10810096bc32171c8a9c  roadie-signal-1.1.4-windows-x64-obs33-and-newer.zip
+b2215f6355c03d53761ffe0d4ea17eed0340476d83814a08edab396d962ce86a  roadie-signal-1.1.4-windows-x64-obs30-to-32.zip
+7f7efc1821f66d1c0a74ad0a0b3ebbccf12fae238d72d62c0daf251f787556b2  roadie-signal-core-windows-x64.dll
+5db03ade86b06146310a9832af126dad32858c80154db1f4916bed9c07c954bd  manifest-windows-x64.json
+ede39ba10c93a431b7a6807a6152e741fe324dac5a9283a7e35f4299ed98fcaa  manifest-windows-x64.sig
+1c8694a7f18dc3b4e9ca7ebeacc4e1bf2b2cfe091c945d4f1dfae24391d96b0e  build-report.json
