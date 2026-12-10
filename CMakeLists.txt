@@ -38,7 +38,7 @@ endif()
 # - roadie-signal-core, the core: the plugin itself, which the loader loads and the streamer can
 #   update with one press. The installer's core sits in the plugin's data folder, never beside the
 #   loader, so OBS never loads it as a second plugin.
-add_library(roadie-signal-core MODULE src/plugin.cpp src/obs-request.cpp src/obs-request.hpp src/versions.cpp src/versions.hpp src/scene-events.cpp src/scene-events.hpp src/signal-dock.cpp src/signal-dock.hpp src/script-gate.hpp src/audio-tap.cpp src/audio-tap.hpp src/stream-health.cpp src/stream-health.hpp src/encoder-frames.hpp src/crash-reports.cpp src/crash-reports.hpp src/crash-compact.hpp src/obs-commands.cpp src/obs-commands.hpp src/obs-layout.cpp src/obs-layout.hpp src/core-update.cpp src/core-update.hpp src/update-key.hpp src/update-verify.cpp src/update-verify.hpp)
+add_library(roadie-signal-core MODULE src/plugin.cpp src/obs-request.cpp src/obs-request.hpp src/versions.cpp src/versions.hpp src/scene-events.cpp src/scene-events.hpp src/signal-dock.cpp src/signal-dock.hpp src/script-gate.hpp src/script-guard.cpp src/script-guard.hpp src/audio-tap.cpp src/audio-tap.hpp src/stream-health.cpp src/stream-health.hpp src/encoder-frames.hpp src/crash-reports.cpp src/crash-reports.hpp src/crash-compact.hpp src/obs-commands.cpp src/obs-commands.hpp src/obs-layout.cpp src/obs-layout.hpp src/core-update.cpp src/core-update.hpp src/update-key.hpp src/update-verify.cpp src/update-verify.hpp)
 target_include_directories(roadie-signal-core PRIVATE "${OBS_BROWSER_PANEL_INCLUDE_DIR}")
 target_link_libraries(roadie-signal-core PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Widgets)
 add_library(roadie-signal MODULE src/loader/loader.cpp)
@@ -53,6 +53,12 @@ foreach(target roadie-signal roadie-signal-core)
   target_compile_definitions(${target} PRIVATE ROADIE_SIGNAL_ORIGIN="${ROADIE_SIGNAL_ORIGIN}" ROADIE_SIGNAL_STAGING_ORIGIN="${ROADIE_SIGNAL_STAGING_ORIGIN}")
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+    # 1.1.5 (#428): every build writes a PDB beside the DLL, so a crash report's frames in our DLLs
+    # can be named (release.mjs keeps it with the release; the ZIPs never carry it). /Zi and /DEBUG
+    # leave the code as it was: /OPT:REF and /OPT:ICF keep the linker's release defaults, and
+    # /PDBALTPATH stores only the PDB's file name in the DLL, never the build machine's path.
+    target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/Zi>)
+    target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF;/INCREMENTAL:NO;/PDBALTPATH:$<TARGET_PDB_FILE_NAME:${target}>>")
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")

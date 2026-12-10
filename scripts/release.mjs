@@ -2,8 +2,9 @@
 //
 //   node scripts/release.mjs prepare    builds from a clean tree, signs the core, and writes
 //                                       releases/v<version>/ (core, manifest, signature, the two
-//                                       ZIPs, checksums, build report, notes). Changes nothing
-//                                       outside it.
+//                                       ZIPs, checksums, build report, notes, symbols.json). Outside
+//                                       it, only keeps the PDBs in the main checkout's ignored
+//                                       build/symbols/v<version>/ (keepSymbols).
 //   node scripts/release.mjs refresh    rewrites an already prepared version's ZIPs, notes and
 //                                       checksums from its committed files. Never rebuilds or
 //                                       re-signs: the core and its manifest stay byte for byte.
@@ -326,9 +327,74 @@ function prepare() {
   cpSync(join(stage, 'obs-plugins'), join(out, 'obs-plugins'), { recursive: true });
   cpSync(join(stage, 'data'), join(out, 'data'), { recursive: true });
   writeBuildReport(join(stage, 'build-report.json'));
+  keepSymbols(stage);
   packageZips();
   writeSumsAndNotes();
   console.log(`Prepared ${tag} in ${out}. Read README.md there, commit releases/${tag}, then run publish.`);
+}
+
+/** The CodeView record (PDB signature) a DLL carries: what ties it to the one PDB built with it. */
+function codeView(file) {
+  const pe = readFileSync(file);
+  const header = pe.readUInt32LE(0x3c);
+  const sections = pe.readUInt16LE(header + 6);
+  const optional = header + 24;
+  const table = optional + pe.readUInt16LE(header + 20);
+  const debugRva = pe.readUInt32LE(optional + 112 + 6 * 8); // PE32+, data directory 6
+  const debugSize = pe.readUInt32LE(optional + 112 + 6 * 8 + 4);
+  const offsetOf = (rva) => {
+    for (let i = 0; i < sections; i++) {
+      const at = table + i * 40;
+      const va = pe.readUInt32LE(at + 12);
+      if (rva >= va && rva < va + pe.readUInt32LE(at + 8)) return rva - va + pe.readUInt32LE(at + 20);
+    }
+    return -1;
+  };
+  const directory = offsetOf(debugRva);
+  for (let entry = directory; directory >= 0 && entry < directory + debugSize; entry += 28) {
+    if (pe.readUInt32LE(entry + 12) !== 2) continue; // IMAGE_DEBUG_TYPE_CODEVIEW
+    const record = pe.readUInt32LE(entry + 24);
+    if (pe.toString('latin1', record, record + 4) !== 'RSDS') continue;
+    const g = pe.subarray(record + 4, record + 20);
+    const guid = [g.readUInt32LE(0).toString(16).padStart(8, '0'), g.readUInt16LE(4).toString(16).padStart(4, '0'),
+      g.readUInt16LE(6).toString(16).padStart(4, '0'), g.subarray(8).toString('hex')].join('').toUpperCase();
+    const age = pe.readUInt32LE(record + 20);
+    const end = pe.indexOf(0, record + 24);
+    return { pdb: pe.toString('latin1', record + 24, end), signature: `${guid}${age.toString(16).toUpperCase()}` };
+  }
+  return undefined;
+}
+
+/**
+ * 1.1.5 (#428): keeps each released DLL's PDB, so a crash report's frames in our DLLs can be named
+ * (scripts/name-frames.py). Never in a ZIP, and never in git: a PDB records the build machine's
+ * folders, and this repository is public. The PDBs, with a copy of their DLLs, go to the main
+ * checkout's ignored build/symbols/v<version>/, which outlives the worktree a release is made in.
+ * releases/v<version>/symbols.json, committed, records which PDB each DLL needs.
+ */
+function keepSymbols(stage) {
+  const common = execFileSync('git', ['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
+    encoding: 'utf8',
+  }).trim();
+  const home = join(dirname(common), 'build', 'symbols', tag);
+  mkdirSync(home, { recursive: true });
+  const dlls = {
+    'roadie-signal.dll': join(out, 'obs-plugins', '64bit', 'roadie-signal.dll'),
+    'roadie-signal-core.dll': join(out, 'data', 'obs-plugins', 'roadie-signal', 'core', 'roadie-signal-core.dll'),
+  };
+  const record = {};
+  for (const [dll, file] of Object.entries(dlls)) {
+    const view = codeView(file);
+    const pdbName = dll.replace(/\.dll$/, '.pdb');
+    const pdb = join(stage, 'symbols', pdbName);
+    if (!view || view.pdb !== pdbName) fail(`${dll} carries no PDB signature for ${pdbName}; the build must write one.`);
+    if (!existsSync(pdb)) fail(`${pdb} is missing; the build must stage it.`);
+    copyFileSync(file, join(home, dll));
+    copyFileSync(pdb, join(home, pdbName));
+    record[dll] = { pdb: pdbName, signature: view.signature, dllSha256: sha256(file), pdbSha256: sha256(pdb) };
+  }
+  writeFileSync(join(out, 'symbols.json'), JSON.stringify(record, null, 2) + '\r\n');
+  console.log(`Kept the ${tag} PDBs in the main checkout's build/symbols/${tag} (not in git).`);
 }
 
 function refresh() {

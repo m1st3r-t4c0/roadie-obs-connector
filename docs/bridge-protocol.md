@@ -75,6 +75,7 @@ Fields added later:
 | 1.1.0 | `obsRequestBlocked` | The obs-websocket request types `obs-request` refuses. |
 | 0.3.1 | `sources[].durationMs` | A media source's length, when OBS has its file open. Omitted when OBS does not know it. |
 | 1.0.0 | `core` | The running core's update state (roadie `docs/specs/obs-plugin.md` §24). |
+| 1.1.5 | `framelessCalls` | Calls into the page dropped since OBS started because OBS's browser had no page frame (#428). A number; Roadie may ignore it. |
 
 ## `roadie:obs-health` (0.1.8, marker `roadieObsHealth`)
 

@@ -70,6 +70,8 @@ private:
   // True when the script went into the page now.
   bool runScript(const QByteArray &script, Delivery delivery);
   void deliverHeld();
+  // #428: a guarded call found the page with no main frame. True when the page is being reloaded.
+  bool frameLost();
   void publish();
   void commandPart(const QString &body);
   void commandJson(const QByteArray &json, const QString &expectedId = QString());
@@ -100,6 +102,11 @@ private:
   void startIfHidden();
   QList<QByteArray> held_;
   quint64 dropped_ = 0;
+  // #428: calls dropped because the page had no frame, since OBS started, and in a row since the
+  // page last showed itself (a title or a URL change).
+  quint64 frameless_ = 0;
+  int framelessStreak_ = 0;
+  QElapsedTimer lastFrameReload_;
   QByteArray lastLayout_;
   int layoutQuiet_ = 0;
   quint64 layoutSequence_ = 0;

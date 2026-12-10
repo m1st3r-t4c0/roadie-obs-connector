@@ -3,6 +3,22 @@
 Windows release packages (DLL, ZIP, checksums, build report) are checked in under
 [`releases/`](releases). Protocol details are in [docs/bridge-protocol.md](docs/bridge-protocol.md).
 
+## 1.1.5 — no more OBS crash when the dock page loses its frame
+
+- **Fixed: OBS could crash on Windows while the Roadie Signal dock was open and nothing else was
+  happening** (Roadie #428, #412). OBS's browser can lose the dock page with no warning, for
+  example when the page's own process stops. The connector kept sending the mic level four times
+  a second, and the next one crashed OBS. Now a message that finds no page is dropped, the OBS log
+  says so (`the dock page had no frame; call dropped`), and the connector waits until the page is
+  back. If the page does not come back by itself, the connector reloads it, at most once a minute,
+  so Roadie gets OBS data again without restarting OBS.
+- The OBS data the dock sends to Roadie now includes how many messages were dropped this way
+  (`framelessCalls`).
+- **Crash reports can now be read in full.** Each release keeps the debug symbols for its two
+  files, so a crash report that names a Roadie file shows the exact place in the connector. The
+  ZIPs do not change.
+- **Update from the dock.** This release changes only the connector, so the Update button installs it.
+
 ## 1.1.4 — Roadie writes to Markdown sources
 
 - **Set OBS text now works on Markdown sources** from the Markdown plugin, as well as Text (GDI+)

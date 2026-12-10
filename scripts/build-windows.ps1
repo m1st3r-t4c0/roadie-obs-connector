@@ -72,6 +72,15 @@ Invoke-Checked $cmake @('-S', $repo, '-B', $build, '-G', 'Visual Studio 17 2022'
 Invoke-Checked $cmake @('--build', $build, '--config', 'Release', '--parallel')
 Invoke-Checked $cmake @('--install', $build, '--config', 'Release', '--prefix', "$repo/stage/obs$($lock.obsVersion)")
 $stage = Join-Path $repo "stage/obs$($lock.obsVersion)"
+# 1.1.5 (#428): the symbols that name a crash report's frames in our DLLs. Staged beside the build,
+# never in a ZIP: release.mjs keeps them with the release.
+$symbols = Join-Path $stage 'symbols'
+New-Item -ItemType Directory -Force $symbols | Out-Null
+foreach ($name in @('roadie-signal', 'roadie-signal-core')) {
+    $pdb = Join-Path $build "Release/$name.pdb"
+    if (!(Test-Path $pdb)) { throw "The build wrote no PDB for $name." }
+    Copy-Item -LiteralPath $pdb -Destination $symbols -Force
+}
 $dll = Join-Path $stage 'obs-plugins/64bit/roadie-signal.dll'
 $dependencies = & dumpbin.exe /nologo /dependents $dll
 if ($LASTEXITCODE) { throw 'DLL dependency inspection failed.' }

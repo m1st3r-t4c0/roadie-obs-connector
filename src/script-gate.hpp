@@ -8,6 +8,9 @@
 // closing. The gate stays shut in all three, on every platform; a call that finds it shut is
 // dropped (or held, for a command result) instead of reaching CEF.
 //
+// The frame can also go with no sign the plugin can see (#428), so the call itself is guarded too
+// (script-guard.hpp); a guarded call that finds no frame shuts the gate (frameLost).
+//
 // Qt only, so tests/browser-probe drives the same gate against the real obs-browser.
 #include <QApplication>
 #include <QElapsedTimer>
@@ -54,6 +57,10 @@ public:
     leaving_ = true;
     sinceLeaving_.start();
   }
+  // #428: a call found the page with no main frame though nothing announced a load or a leave (its
+  // renderer exited, or CEF moved the frame on its own thread; script-guard.hpp). Shut as for a
+  // load: the next title opens the gate, or the load fallback lets one call find out.
+  void frameLost() { loading(); }
   // The page is closing or closed. Never opens again.
   void close() { closed_ = true; }
 

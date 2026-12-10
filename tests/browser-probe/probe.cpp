@@ -1,5 +1,6 @@
 #include <browser-panel.hpp>
 #include "script-gate.hpp"
+#include "script-guard.hpp"
 #include "hidden-start.hpp"
 #include <QApplication>
 #include <QMainWindow>
@@ -121,6 +122,134 @@ static void runGate(QApplication &app, QMainWindow &main, QDockWidget *dock, Bro
   });
 }
 
+// #428: the page loses its main frame with no word to the plugin, while a timer keeps calling in, the
+// way the 1.1.3 and 1.1.4 crash reports show it (SignalDock::publish -> runScript -> executeJavaScript,
+// gate open). Two ways: the page's renderer exits ("kill": run.py ends the renderer process when the
+// phase starts, as a renderer crash or an out-of-memory kill would; no urlChanged), and the
+// browser is closed and built again under the running timer ("rebuild": closeBrowser, then the show
+// event that makes obs-browser create a new one, whose frame comes later on CEF's own thread).
+// Neither makes CEF 127 hand back a null frame in this probe (the frame object outlives its
+// renderer), so a third phase ("null-frame") makes the exact fault obs-browser makes on a null
+// frame, a virtual call through an empty pointer, from the same timer in the same process.
+// "frameless" sends every call through the plugin's ScriptGuard (src/script-guard.hpp) and, like
+// SignalDock::frameLost, shuts the gate on a dropped call and reloads the page after a second one;
+// it must keep running and count the dropped calls. "frameless-control" makes the same calls
+// straight into obs-browser, as 1.1.4 did: OBS's c0000005 when the frame is missing.
+struct FramelessRun {
+  static constexpr const char *phases[] = {"load", "kill", "rebuild", "null-frame", "after"};
+  int phase = 0;
+  long sent[5] = {};
+  long frameless[5] = {};
+  long shut[5] = {};
+  int titles[5] = {};
+  int reloads[5] = {};
+  int streak = 0;
+  bool noFrame = false;
+  void report() const
+  {
+    for (int i = 0; i < 5; ++i)
+      std::printf("PROBE frameless phase=%s sent=%ld frameless=%ld shut=%ld titles=%d reloads=%d\n", phases[i], sent[i],
+                  frameless[i], shut[i], titles[i], reloads[i]);
+    std::fflush(stdout);
+  }
+};
+
+// What QCefWidgetInternal::executeJavaScript does when CEF returns no main frame:
+// frame->GetURL() through an empty CefRefPtr, a virtual call that reads address 0.
+struct FrameLike {
+  virtual ~FrameLike() = default;
+  virtual std::string url() const = 0;
+};
+static FrameLike *volatile missingFrame = nullptr;
+static void callMissingFrame(void *) { (void)missingFrame->url(); }
+
+static void runFrameless(QApplication &app, QDockWidget *dock, BrowserOwner *owner, bool guarded,
+                         std::unique_ptr<QCefCookieManager> &cookies, std::unique_ptr<QCef> &cef)
+{
+  auto *run = new FramelessRun;
+  auto *gate = new ScriptGate;
+  gate->loading();
+  QCefWidget *browser = owner->browser;
+  auto *relay = new Relay(&app);
+  relay->onUrl = [gate] { gate->loading(); };
+  relay->onTitle = [run, gate] {
+    ++run->titles[run->phase];
+    run->streak = 0;
+    gate->titleSeen();
+  };
+  QObject::connect(browser, SIGNAL(urlChanged(QString)), relay, SLOT(url(QString)));
+  QObject::connect(browser, SIGNAL(titleChanged(QString)), relay, SLOT(title(QString)));
+  auto *hammer = new QTimer(&app);
+  hammer->setInterval(2);
+  QObject::connect(hammer, &QTimer::timeout, &app, [run, gate, browser, guarded] {
+    if (!gate->open()) {
+      ++run->shut[run->phase];
+      return;
+    }
+    const std::string script = "void window.roadieProbe;";
+    if (!guarded) {
+      if (run->noFrame)
+        callMissingFrame(nullptr);
+      else
+        browser->executeJavaScript(script);
+      ++run->sent[run->phase];
+      return;
+    }
+    const bool reached = run->noFrame ? ScriptGuard::run(callMissingFrame, nullptr)
+                                      : ScriptGuard::executeJavaScript(browser, script);
+    if (reached) {
+      run->streak = 0;
+      ++run->sent[run->phase];
+      return;
+    }
+    ++run->frameless[run->phase];
+    gate->frameLost();
+    if (++run->streak >= 2) {
+      run->streak = 0;
+      ++run->reloads[run->phase];
+      std::puts("PROBE frameless reload");
+      browser->reloadPage();
+    }
+  });
+  hammer->start();
+  QTimer::singleShot(3000, &app, [run] {
+    run->phase = 1;
+    std::puts("PROBE phase kill"); // run.py ends the page's renderer process now
+    std::fflush(stdout);
+  });
+  QTimer::singleShot(12000, &app, [run, browser] {
+    run->phase = 2;
+    std::puts("PROBE phase rebuild");
+    std::fflush(stdout);
+    browser->closeBrowser();
+    HiddenStart::start(browser); // the show event: obs-browser builds a new browser on CEF's thread
+  });
+  QTimer::singleShot(18000, &app, [run] {
+    run->phase = 3;
+    std::puts("PROBE phase null-frame");
+    std::fflush(stdout);
+    run->noFrame = true;
+  });
+  QTimer::singleShot(22000, &app, [run] {
+    run->noFrame = false;
+    run->phase = 4;
+    std::puts("PROBE phase after");
+    std::fflush(stdout);
+  });
+  QTimer::singleShot(25000, &app, [&app, run, gate, hammer, browser, dock, &cookies, &cef] {
+    hammer->stop();
+    run->report();
+    gate->close();
+    browser->closeBrowser();
+    delete dock;
+    std::puts("PROBE dock destroyed");
+    cookies->FlushStore();
+    cookies.reset();
+    cef.reset();
+    QTimer::singleShot(500, &app, &QApplication::quit);
+  });
+}
+
 // A Roadie Signal dock closed when OBS starts. obs-browser creates a page's browser only on its
 // first show, so "hidden-control" (the old plugin) must never load the page; "hidden" sends the
 // plugin's own HiddenStart (src/hidden-start.hpp) and must load it and run scripts in it while the
@@ -204,6 +333,8 @@ int main(int argc, char **argv)
     runHidden(app, dock, owner, mode == "hidden", cookies, cef);
   } else if (mode == "gate" || mode == "ungated") {
     runGate(app, main, dock, owner, mode == "gate", cookies, cef);
+  } else if (mode == "frameless" || mode == "frameless-control") {
+    runFrameless(app, dock, owner, mode == "frameless", cookies, cef);
   } else {
     QTimer::singleShot(4000, &app, [&] { std::printf("PROBE flush %d\n", cookies->FlushStore()); });
     QTimer::singleShot(5000, &app, [&] {

@@ -1,5 +1,6 @@
 #include "signal-dock.hpp"
 #include "script-gate.hpp"
+#include "script-guard.hpp"
 #include "hidden-start.hpp"
 #include "core-update.hpp"
 #include "crash-reports.hpp"
@@ -181,8 +182,16 @@ void SignalDock::startIfHidden()
 bool SignalDock::runScript(const QByteArray &script, Delivery delivery)
 {
   if (scriptsSafe()) {
-    browser_->executeJavaScript(script.toStdString());
-    return true;
+    // #428: the one call into the page, guarded: a page with no main frame drops this call instead
+    // of taking OBS down (script-guard.hpp). The script is then held or dropped like any other.
+    if (ScriptGuard::executeJavaScript(browser_.data(), script.toStdString())) {
+      framelessStreak_ = 0;
+      return true;
+    }
+    if (frameLost()) {
+      ++dropped_; // the page reloads; it is not waiting for anything sent to the old one
+      return false;
+    }
   }
   // #304: a timer's frame is dropped; its next tick sends a fresh one. An answer the page waits
   // for is held until the page is ready, unless the page loads anew (it no longer waits) or closes.
@@ -195,6 +204,29 @@ bool SignalDock::runScript(const QByteArray &script, Delivery delivery)
   }
   ++dropped_;
   return false;
+}
+
+bool SignalDock::frameLost()
+{
+  ++frameless_;
+  ++framelessStreak_;
+  // No call until the page shows itself again (a title), or the load fallback lets one call look.
+  gate_.frameLost();
+  // A page that is moving on announces it (leavingTitle, urlChanged), so a frame that is still gone
+  // one fallback later, with no word from the page, is a page whose renderer has exited: nothing
+  // will bring it back by itself, and Roadie would get no OBS data until OBS restarts. Reload it,
+  // at most once a minute.
+  const bool reload = framelessStreak_ >= 2 && (!lastFrameReload_.isValid() || lastFrameReload_.elapsed() >= 60000);
+  blog(LOG_WARNING, "[roadie-signal] the dock page had no frame; call dropped (%llu so far)%s",
+       static_cast<unsigned long long>(frameless_), reload ? "; reloading the page" : "");
+  if (!reload)
+    return false;
+  lastFrameReload_.start();
+  framelessStreak_ = 0;
+  held_.clear(); // a reloaded page is not waiting for the old page's answers
+  heldTimer_.stop();
+  browser_->reloadPage();
+  return true;
 }
 
 void SignalDock::deliverHeld()
@@ -313,6 +345,7 @@ void SignalDock::navigationChanged(const QString &url)
   // Answers held for the old page are dropped; the new page is not waiting for them.
   gate_.loading();
   pageSeen_ = true;
+  framelessStreak_ = 0;
   held_.clear();
   heldTimer_.stop();
   const QUrl actual(url);
@@ -365,6 +398,7 @@ void SignalDock::titleChanged(const QString &title)
     dropped_ = 0;
   }
   gate_.titleSeen(title.startsWith(commandPrefix) || title.startsWith(partPrefix));
+  framelessStreak_ = 0; // the page is there again
   // Only the trusted /dock page may command OBS, and only with an exact prefix.
   // Any other title (the page's own name, a redirect's) is ignored.
   if (!browser_ || !trustedPage_)
@@ -534,6 +568,8 @@ void SignalDock::publishState()
   frame["loaderVersion"] = loaderVersion();
   frame["obsRequestBlocked"] = obsRequestBlocked();
   frame["obsVersion"] = QString::fromLatin1(obs_get_version_string());
+  // 1.1.5 (#428): calls dropped since OBS started because the page had no frame (script-guard.hpp).
+  frame["framelessCalls"] = static_cast<double>(frameless_);
   // 0.1.9: the scene names Roadie may switch to, and what this build can be asked.
   QJsonArray sceneNames;
   obs_frontend_source_list scenes = {};

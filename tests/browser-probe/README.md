@@ -29,6 +29,18 @@ must load nothing while the dock is closed. Mode `hidden` sends the plugin's own
 (`src/hidden-start.hpp`): the page must load and run a script while the dock stays closed, and
 opening the dock afterwards must not load it a second time. `--skip-hidden` leaves the case out.
 
+The frameless case (#428) keeps calling into the page every 2 ms, with the gate open, while the
+page loses its frame with no word to the plugin: `run.py` ends the page's renderer process
+("kill"), the browser is closed and built again ("rebuild"), and then the timer meets the exact
+fault obs-browser makes on a null main frame, a virtual call through an empty pointer
+("null-frame"; CEF 127 keeps the frame object after its renderer goes, so the first two never hand
+back null here). Mode `frameless` routes every call through the plugin's `ScriptGuard`
+(`src/script-guard.hpp`) and, as `SignalDock::frameLost` does, shuts the gate on a dropped call and
+reloads the page after a second one. It must exit normally, count dropped calls in the null-frame
+phase, reload the page, and reach the page again afterwards. Mode `frameless-control` makes the same
+calls unguarded, as connector 1.1.4 did; it ends with OBS's `0xc0000005`. `--skip-frameless` leaves
+the case out.
+
 With the repository's pinned SDK and verified OBS fixtures already prepared:
 
 ```powershell

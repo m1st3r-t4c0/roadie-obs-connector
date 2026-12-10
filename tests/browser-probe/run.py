@@ -5,6 +5,7 @@ parser.add_argument('--host-root', type=pathlib.Path, default=root/'build/compat
 parser.add_argument('--expect-parent-crash', action='store_true')
 parser.add_argument('--skip-gate', action='store_true', help='skip the #304 script-gate case')
 parser.add_argument('--skip-hidden', action='store_true', help='skip the closed-dock case')
+parser.add_argument('--skip-frameless', action='store_true', help='skip the #428 page-without-a-frame case')
 args = parser.parse_args()
 host = args.host_root.resolve()
 build = root / 'build/browser-probe-verified'
@@ -113,6 +114,54 @@ for mode in ([] if args.skip_gate else ['gate', 'ungated']):
     gate[mode] = item
     result.append(item)
     print(json.dumps(item), flush=True)
+# #428: the page loses its main frame with no word to the plugin (its renderer is killed; the browser
+# is closed and built again) while a timer keeps calling in. "frameless" goes through the plugin's
+# ScriptGuard and must keep running, count the dropped calls and get the page back; the control
+# makes the calls straight into obs-browser, as connector 1.1.4 did.
+frameless = {}
+for mode in ([] if args.skip_frameless else ['frameless', 'frameless-control']):
+    profile = build / ('profile-' + mode + '-' + str(time.time_ns()))
+    seen.clear()
+    process = subprocess.Popen([str(exe), str(host), str(profile),
+        f'http://127.0.0.1:{server.server_port}/frameless', mode], env=env,
+        cwd=host/'bin/64bit', stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        startupinfo=startup)
+    lines = []
+    killed = []
+    def read(process=process):
+        for raw in process.stdout:
+            line = raw.decode('utf-8', errors='replace')
+            lines.append(line)
+            if line.startswith('PROBE phase kill'):
+                # The page's renderer goes, as in a renderer crash: only this probe's own children.
+                query = (f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={process.pid}' | "
+                         "Where-Object { $_.CommandLine -like '*--type=renderer*' } | "
+                         "ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }")
+                done = subprocess.run(['powershell', '-NoProfile', '-Command', query], capture_output=True, text=True)
+                killed.extend(done.stdout.split())
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    try:
+        process.wait(timeout=45)
+    except subprocess.TimeoutExpired:
+        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True)
+        process.wait()
+    reader.join(timeout=5)
+    text = ''.join(lines)
+    log = build / f'{mode}.log'
+    log.write_text(text, encoding='utf-8')
+    phases = {}
+    for line in text.splitlines():
+        if line.startswith('PROBE frameless phase='):
+            fields = dict(part.split('=') for part in line.split()[2:])
+            name = fields.pop('phase')
+            phases[name] = {k: int(v) for k, v in fields.items()}
+    reached = [line.split()[-1] for line in text.splitlines() if line.startswith('PROBE phase ')]
+    item = {'mode': mode, 'exitCode': process.returncode, 'requests': [r['path'] for r in seen],
+            'phases': phases, 'reached': reached, 'renderersEnded': len(killed), 'log': str(log)}
+    frameless[mode] = item
+    result.append(item)
+    print(json.dumps(item), flush=True)
 server.shutdown()
 (build/f'results-{time.time_ns()}.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
 preclose = [r for r in result if r['mode'] == 'preclose']
@@ -149,3 +198,18 @@ if 'gate' in gate:
     u = gate['ungated']
     print(f"PASS: #304 gate dropped calls while the page had none and OBS's browser kept running "
           f"(ungated control exit code {u['exitCode']:#x})")
+if 'frameless' in frameless:
+    f = frameless['frameless']
+    p = f['phases']
+    assert f['exitCode'] == 0, f"Guarded run exited {f['exitCode']:#x}; inspect {f['log']}"
+    assert p, f'The guarded run printed no counts; inspect {f["log"]}'
+    assert f['renderersEnded'] >= 1, "The page's renderer was not ended"
+    dropped = sum(v['frameless'] for v in p.values())
+    assert p['null-frame']['frameless'] > 0, 'No call met the null frame, so the case no longer shows the bug'
+    assert p['after']['sent'] > 0, 'Calls did not reach the page again after it lost its frame'
+    for name in ['load', 'kill', 'rebuild']:
+        assert p[name]['sent'] > 0, f'No call reached the page ({name})'
+    c = frameless['frameless-control']
+    print(f"PASS: #428 {dropped} calls found the page without a frame and were dropped, OBS's browser kept "
+          f"running and the page came back (unguarded control exit code {c['exitCode']:#x}, "
+          f"reached {', '.join(c['reached']) or 'no phase'})")
