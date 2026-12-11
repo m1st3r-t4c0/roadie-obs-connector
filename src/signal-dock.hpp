@@ -50,6 +50,8 @@ public:
   // 1.1.0: the layout of the scene on air, sent only when it changes (and every five seconds, so a
   // page or server that missed one catches up).
   void publishLayout();
+  // 1.2.0 (§25): the connector's mode changed; start or stop what that mode allows.
+  void applySafety();
 
 signals:
   void pageChanged();
@@ -60,6 +62,11 @@ protected:
 private slots:
   void navigationChanged(const QString &url);
   void titleChanged(const QString &title);
+
+private:
+  // The slots' bodies, run inside the fault fence (fault-fence.hpp).
+  void navigationChangedNow(const QString &url);
+  void titleChangedNow(const QString &title);
 
 private:
   // #304: while the page is not ready, a timer's frame is dropped and an answer the page waits

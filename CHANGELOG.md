@@ -3,6 +3,26 @@
 Windows release packages (DLL, ZIP, checksums, build report) are checked in under
 [`releases/`](releases). Protocol details are in [docs/bridge-protocol.md](docs/bridge-protocol.md).
 
+## 1.2.0 — the connector stops instead of OBS
+
+- **A fault in the Roadie connector turns the connector off, not OBS.** Everything OBS asks the
+  connector to do (its timers, the dock page's events, OBS's own events, the mic level) now runs
+  inside a fault fence. When the connector itself faults there, OBS keeps running: the connector
+  stops for the rest of the session, the OBS log says where, and the fault goes to Roadie as a crash
+  report marked _caught by Roadie_. A fault inside OBS or another plugin is not caught, because OBS
+  may be holding its own locks then; OBS's crash handler deals with it as before.
+- **After a crash in Roadie, OBS starts with Roadie's OBS features limited.** When OBS's last crash
+  report shows the connector on the crashed thread, the next start keeps the dock page, Update and
+  Back to the previous version, and turns off the mic level, stream health, the layout frame and
+  Roadie's OBS actions. Stage's scene and layout events keep going. **Tools → Roadie Signal…** shows
+  why, and has **Turn Roadie's OBS features back on**. An update turns them back on by itself.
+- **Roadie can turn a connector version off.** When a release turns out to be bad, Roadie lists it,
+  and docks on that version limit their connector within minutes, with no restart. Roadie then
+  offers the fix, or Back to the previous version.
+- The OBS data the dock sends to Roadie now says whether the connector is limited, and why
+  (`safety`).
+- **Update from the dock.** This release changes only the connector, so the Update button installs it.
+
 ## 1.1.5 — no more OBS crash when the dock page loses its frame
 
 - **Fixed: OBS could crash on Windows while the Roadie Signal dock was open and nothing else was

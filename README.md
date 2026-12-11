@@ -234,6 +234,29 @@ fix an already published release's notes or ZIPs, edit the template or CHANGELOG
 `node scripts/release.mjs refresh`, commit, and run `publish` again: it replaces the notes and files
 and keeps the signed update files as they are.
 
+### When the connector stops itself (1.2.0)
+
+The connector is built to stop before OBS does (roadie `docs/specs/obs-plugin.md` §25):
+
+- **A fault in the connector** turns it off until OBS restarts. OBS keeps running, and the fault is
+  sent to Roadie as a crash report marked _caught by Roadie_. Faults inside OBS or another plugin
+  still reach OBS's own crash handler.
+- **After OBS crashed in the connector**, the next start is _limited_: the dock, Update and Back to
+  the previous version work; the mic level, stream health and Roadie's OBS actions are off.
+  **Tools → Roadie Signal…** says why and has **Turn Roadie's OBS features back on**. A different
+  connector version (an update) starts in full by itself.
+- **Turning a released version off.** Add it to [`releases/blocked.json`](releases/blocked.json)
+  with a reason in plain words, and push to `main` (the push needs t4c0's yes). Roadie reads the
+  list every ten minutes, stops offering that version, and docks running it go limited and show the
+  reason. Remove the entry to undo it.
+
+```json
+{ "version": 1, "blocked": [{ "version": "1.2.0", "reason": "OBS can freeze when you switch scenes. Update, or go back to the previous version." }] }
+```
+
+The connector writes `safety.json` (the saved limit, for this connector version only) and
+`faults/` (the fence's reports) in its config folder.
+
 ## Settings
 
 Everything lives in one window, **Tools → Roadie Signal…**:

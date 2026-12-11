@@ -76,6 +76,7 @@ Fields added later:
 | 0.3.1 | `sources[].durationMs` | A media source's length, when OBS has its file open. Omitted when OBS does not know it. |
 | 1.0.0 | `core` | The running core's update state (roadie `docs/specs/obs-plugin.md` §24). |
 | 1.1.5 | `framelessCalls` | Calls into the page dropped since OBS started because OBS's browser had no page frame (#428). A number; Roadie may ignore it. |
+| 1.2.0 | `safety` | `{"mode":"full"}`, or `{"mode":"limited","reason":"crash"\|"fault"\|"blocked","since":"<ISO>","detail":"…"}` (roadie `docs/specs/obs-plugin.md` §25). Limited sends this state frame, crash reports and update answers, and nothing else into the page. Off sends nothing, so it is never reported live. |
 
 ## `roadie:obs-health` (0.1.8, marker `roadieObsHealth`)
 
@@ -124,6 +125,11 @@ start); `connectorAtCrash` gives the same number. `sha256` stays the hash of the
 `C:\Users\<user>` before hashing. The page sends them to Roadie only while its
 crash-report switch is on; Roadie dedupes by `sha256`.
 
+**1.2.0: faults the connector caught.** A fault the fault fence caught (§25.3) is written to the
+plugin config folder's `faults/`, in OBS's format, and sent among the reports, newest first. Its
+header has `Caught by Roadie: OBS kept running. The Roadie connector <version> turned itself off
+until OBS restarts (in <entry point>).`, and its crashed thread names the connector's frames.
+
 ## Commands
 
 `browser-panel.hpp` gives the plugin no JavaScript-to-native call, only the `titleChanged` and
@@ -167,6 +173,7 @@ seconds without one. A server not chosen under **Accept OBS changes from** is an
 | 1.0.0 | `revert-plugin` | |
 | 1.1.0 | `get-layout` | `scene` (optional). No scene reads the one on air; any scene in OBS's list can be named, on air or not. |
 | 1.1.0 | `obs-request` | `requestType` (an obs-websocket request name), `requestData` (optional object, at most 64 KB). |
+| 1.2.0 | `limited-mode` | `reason` (at most 300 characters). Roadie turned this connector version off (§25.4): the connector goes limited now and on later starts, until a different connector runs or the streamer turns it back on in Tools → Roadie Signal…. Runs whatever **Accept OBS changes from** says; a page can limit the connector, never undo it. |
 
 The 0.3.0 commands **read the change back before answering**, so `"ok": true` means OBS holds the
 new value. A source in a group inside the scene is found too (`obs_scene_find_source_recursive`).
@@ -181,7 +188,8 @@ to Roadie with the step's one-use ticket.
 [README](../README.md#100-one-click-updates).
 
 Errors: `no-such-scene`, `no-such-source`, `no-such-filter`, `not-a-text-source`, `text-from-file`,
-`not-an-audio-input`, `not-applied`, `bad-command`, `unknown-action`, `commands-off`, `not-live`,
+`not-an-audio-input`, `not-applied`, `bad-command`, `unknown-action`, `commands-off`, `not-live`, `limited` (1.2.0: the
+connector is limited, and only `update-plugin`, `revert-plugin` and `limited-mode` run),
 `no-picture` (no video or no size), `not-rendered`, `not-encoded`.
 
 `get-layout` answers with `layout`, the same shape `roadie:obs-layout` carries (below), for up to

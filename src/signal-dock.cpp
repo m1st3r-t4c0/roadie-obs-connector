@@ -1,6 +1,8 @@
 #include "signal-dock.hpp"
 #include "script-gate.hpp"
 #include "script-guard.hpp"
+#include "fault-fence.hpp"
+#include "safety.hpp"
 #include "hidden-start.hpp"
 #include "core-update.hpp"
 #include "crash-reports.hpp"
@@ -110,47 +112,60 @@ SignalDock::SignalDock(QCef *cef, const QString &origin, QCefCookieManager *cook
   // JS-to-native call, so a command rides the document title (see titleChanged).
   QObject::connect(browser_, SIGNAL(titleChanged(QString)), this, SLOT(titleChanged(QString)));
   signInTimer_.setInterval(5000);
-  connect(&signInTimer_, &QTimer::timeout, this, [this] { signInIfSignedOut(); });
+  connect(&signInTimer_, &QTimer::timeout, this,
+          [this] { Fence::guard("SignalDock::signInIfSignedOut", [this] { signInIfSignedOut(); }); });
   // #412: the mic level four times a second, not ten. Every call into the page is a chance to meet
   // CEF without a main frame, and this timer made most of them. AudioTap keeps the loudest reading
   // between two sends, so no peak is lost; the dock page counts a reading fresh for a second.
   timer_.setInterval(250);
-  connect(&timer_, &QTimer::timeout, this, [this] { publish(); });
+  connect(&timer_, &QTimer::timeout, this, [this] { Fence::guard("SignalDock::publish", [this] { publish(); }); });
   stateTimer_.setInterval(5000);
-  connect(&stateTimer_, &QTimer::timeout, this, [this] { publishState(); });
+  connect(&stateTimer_, &QTimer::timeout, this,
+          [this] { Fence::guard("SignalDock::publishState", [this] { publishState(); }); });
   // Flush persistent cookies while running. OBS ignores the session-cookie
   // persistence flag; Roadie must issue an expiring cookie to survive restart.
   // Stream health is sampled only while streaming; Roadie folds samples into minutes.
   healthTimer_.setInterval(5000);
   connect(&healthTimer_, &QTimer::timeout, this, [this] {
-    if (obs_frontend_streaming_active())
-      publishHealth();
+    Fence::guard("SignalDock::publishHealth", [this] {
+      if (obs_frontend_streaming_active())
+        publishHealth();
+    });
   });
   // 1.1.0: four reads a second of the scene on air; only a change is sent (obs-layout.hpp).
   layoutTimer_.setInterval(250);
-  connect(&layoutTimer_, &QTimer::timeout, this, [this] { publishLayout(); });
+  connect(&layoutTimer_, &QTimer::timeout, this,
+          [this] { Fence::guard("SignalDock::publishLayout", [this] { publishLayout(); }); });
   // #304: an answer that finds the page not ready waits here, and goes once it is.
   heldTimer_.setInterval(250);
-  connect(&heldTimer_, &QTimer::timeout, this, [this] { deliverHeld(); });
+  connect(&heldTimer_, &QTimer::timeout, this,
+          [this] { Fence::guard("SignalDock::deliverHeld", [this] { deliverHeld(); }); });
   cookieFlushTimer_.setInterval(30000);
   connect(&cookieFlushTimer_, &QTimer::timeout, this, [this] {
-    if (cookieManager_)
-      cookieManager_->FlushStore();
+    Fence::guard("SignalDock::flushCookies", [this] {
+      if (cookieManager_)
+        cookieManager_->FlushStore();
+    });
   });
   selectedUuid_ = savedMicrophone();
-  audio_.select(selectedUuid_);
+  // §25.1: a limited connector reads no microphone level.
+  if (!Safety::limited())
+    audio_.select(selectedUuid_);
   // A freshly constructed browser starts on our exact URL. Every injected script
   // also checks the actual frame origin/path, covering redirects before urlChanged.
   trustedPage_ = true;
-  timer_.start();
   stateTimer_.start();
-  healthTimer_.start();
-  layoutTimer_.start();
   cookieFlushTimer_.start();
+  if (!Safety::limited()) {
+    timer_.start();
+    healthTimer_.start();
+    layoutTimer_.start();
+  }
   // A page nobody can see signs itself in: one behind the page in front, or in a closed dock.
   signInTimer_.start();
   // A dock closed when OBS starts would never load its page, and Roadie would get no OBS data.
-  QTimer::singleShot(HiddenStart::delayMs, this, [this] { startIfHidden(); });
+  QTimer::singleShot(HiddenStart::delayMs, this,
+                     [this] { Fence::guard("SignalDock::startIfHidden", [this] { startIfHidden(); }); });
 }
 
 bool SignalDock::initialized() const { return !browser_.isNull(); }
@@ -181,6 +196,11 @@ void SignalDock::startIfHidden()
 
 bool SignalDock::runScript(const QByteArray &script, Delivery delivery)
 {
+  // §25.3: after a caught fault nothing goes into the page again this session.
+  if (Safety::off()) {
+    ++dropped_;
+    return false;
+  }
   if (scriptsSafe()) {
     // #428: the one call into the page, guarded: a page with no main frame drops this call instead
     // of taking OBS down (script-guard.hpp). The script is then held or dropped like any other.
@@ -285,7 +305,7 @@ void SignalDock::signInIfSignedOut()
 void SignalDock::reloadMicrophone()
 {
   selectedUuid_ = savedMicrophone();
-  if (trustedPage_)
+  if (trustedPage_ && !Safety::limited())
     audio_.select(selectedUuid_);
 }
 
@@ -339,6 +359,11 @@ void SignalDock::prepareForShutdown()
 
 void SignalDock::navigationChanged(const QString &url)
 {
+  Fence::guard("SignalDock::navigationChanged", [this, &url] { navigationChangedNow(url); });
+}
+
+void SignalDock::navigationChangedNow(const QString &url)
+{
   if (shutdownPrepared_)
     return;
   // #304: a new load (reload, redirect, sign-in): no calls into the page until it reports a title.
@@ -357,7 +382,8 @@ void SignalDock::navigationChanged(const QString &url)
   if (!trustedPage_) {
     audio_.detach();
   } else {
-    audio_.select(selectedUuid_);
+    if (!Safety::limited())
+      audio_.select(selectedUuid_);
     crashDeliveries_ = 0; // a reloaded page has not seen the crash reports yet
   }
   emit pageChanged();
@@ -383,6 +409,11 @@ static constexpr int maxParts = 16;
 static constexpr int maxCommandBytes = 32768;
 
 void SignalDock::titleChanged(const QString &title)
+{
+  Fence::guard("SignalDock::titleChanged", [this, &title] { titleChangedNow(title); });
+}
+
+void SignalDock::titleChangedNow(const QString &title)
 {
   if (shutdownPrepared_)
     return;
@@ -479,7 +510,15 @@ void SignalDock::runCommand(const QJsonObject &command)
   const QString id = command.value("id").toString();
   const QString action = command.value("action").toString();
   QJsonObject result{{"version", 1}, {"id", id}, {"action", action}};
-  if (!obeys_) {
+  if (action == QLatin1String("limited-mode")) {
+    // §25.4: Roadie turned this connector version off. A page may limit the connector, never undo it
+    // (Tools → Roadie Signal… does that), so this runs whatever "Accept OBS changes" says.
+    Safety::limit(QStringLiteral("blocked"), command.value("reason").toString().left(300));
+    result["ok"] = true;
+  } else if (Safety::limited() && !SafetyLogic::allowedWhileLimited(action)) {
+    result["ok"] = false;
+    result["error"] = QStringLiteral("limited");
+  } else if (!obeys_) {
     // The user chose not to take commands from this server. Answer at once so the
     // page does not wait out its timeout.
     result["ok"] = false;
@@ -530,7 +569,7 @@ void SignalDock::runCommand(const QJsonObject &command)
 
 void SignalDock::publish()
 {
-  if (!browser_ || !trustedPage_ || shutdownPrepared_ || !sends_)
+  if (!browser_ || !trustedPage_ || shutdownPrepared_ || !sends_ || Safety::limited())
     return;
   QJsonObject frame = audio_.reading();
   frame["version"] = 1;
@@ -582,6 +621,8 @@ void SignalDock::publishState()
   frame["capabilities"] = obeys_ ? obsCommandCapabilities() : QJsonArray{};
   // 1.0.0: which core runs, which waits for the next start, and any fall-back (§24.9).
   frame["core"] = coreUpdateState();
+  // 1.2.0 (§25.1): full or limited, and why.
+  frame["safety"] = Safety::describe();
   // 0.3.0: the sources and filters Roadie's OBS steps pick from.
   const QJsonObject inventory = obsInventory();
   frame["sources"] = inventory.value("sources");
@@ -595,7 +636,7 @@ void SignalDock::publishState()
 
 void SignalDock::publishHealth()
 {
-  if (!browser_ || !trustedPage_ || shutdownPrepared_ || !sends_)
+  if (!browser_ || !trustedPage_ || shutdownPrepared_ || !sends_ || Safety::limited())
     return;
   QJsonObject frame = sampleStreamHealth();
   frame["version"] = 1;
@@ -606,7 +647,7 @@ void SignalDock::publishHealth()
 
 void SignalDock::publishLayout()
 {
-  if (!browser_ || !trustedPage_ || shutdownPrepared_ || !sends_)
+  if (!browser_ || !trustedPage_ || shutdownPrepared_ || !sends_ || Safety::limited())
     return;
   const QByteArray json = programLayoutJson(64);
   if (json.isEmpty())
@@ -645,6 +686,39 @@ void SignalDock::publishCrashReports()
   // #304: only a delivery that reached the page counts; one skipped while the page loads is retried.
   if (dispatch("roadie:obs-crash", "roadieObsCrash", frame))
     ++crashDeliveries_;
+}
+
+void SignalDock::applySafety()
+{
+  if (shutdownPrepared_)
+    return;
+  if (Safety::off()) {
+    // §25.3: nothing more this session. The audio tap stays as it is: its callback is fenced and
+    // returns at once, and taking it down could meet whatever the fault left behind.
+    gate_.close();
+    held_.clear();
+    heldTimer_.stop();
+    timer_.stop();
+    stateTimer_.stop();
+    healthTimer_.stop();
+    layoutTimer_.stop();
+    signInTimer_.stop();
+    return;
+  }
+  if (Safety::limited()) {
+    audio_.detach();
+    timer_.stop();
+    healthTimer_.stop();
+    layoutTimer_.stop();
+  } else {
+    if (trustedPage_)
+      audio_.select(selectedUuid_);
+    timer_.start();
+    healthTimer_.start();
+    layoutTimer_.start();
+  }
+  // The page learns the new mode at once, not at the next heartbeat.
+  publishState();
 }
 
 bool SignalDock::dispatch(const char *event, const char *marker, const QJsonObject &detail, Delivery delivery)

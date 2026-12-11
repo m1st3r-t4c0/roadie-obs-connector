@@ -3,6 +3,8 @@
 #include "obs-layout.hpp"
 #include "versions.hpp"
 #include "crash-reports.hpp"
+#include "fault-fence.hpp"
+#include "safety.hpp"
 #include <browser-panel.hpp>
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -456,6 +458,29 @@ void openSettings()
   status->setTextFormat(Qt::PlainText);
   status->setTextInteractionFlags(Qt::TextSelectableByMouse);
   layout->addWidget(status);
+
+  // 1.2.0 (obs-plugin.md §25): full, limited or off, and the way back on. Only here: a dock page may
+  // limit the connector, never undo it.
+  auto *safety = new QLabel(Safety::statusLine(), &dialog);
+  safety->setTextFormat(Qt::PlainText);
+  safety->setWordWrap(true);
+  if (Safety::limited())
+    safety->setStyleSheet("color: #e5534b;");
+  layout->addWidget(safety);
+  if (Safety::limited()) {
+    auto *backOn = new QPushButton("Turn Roadie's OBS features back on", &dialog);
+    backOn->setToolTip("Only after the cause is fixed: an update, or Roadie support said so.");
+    QObject::connect(backOn, &QPushButton::clicked, &dialog, [safety, backOn] {
+      if (Safety::restore()) {
+        safety->setText(Safety::statusLine());
+        safety->setStyleSheet(QString());
+      } else {
+        safety->setText("Roadie's OBS features come back on the next time OBS starts.");
+      }
+      backOn->setEnabled(false);
+    });
+    layout->addWidget(backOn, 0, Qt::AlignLeft);
+  }
   // A page out of sight signs itself in through Twitch. Twitch asks for a click only the first
   // time an account approves a Roadie server; this brings that page forward for it.
   for (int i = 0; i < 2; ++i) {
@@ -688,9 +713,37 @@ void stopDocks()
   stopping = false;
 }
 
+void frontendEventNow(enum obs_frontend_event event);
+
+// §25.3: every OBS frontend event runs inside the fault fence. After a caught fault only the
+// shutdown still closes the dock pages, as it must for OBS to close cleanly.
 void frontendEvent(enum obs_frontend_event event, void *)
 {
+  if (Safety::off()) {
+    if (event == OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN)
+      stopDocks();
+    return;
+  }
+  Fence::guard("frontendEvent", [event] { frontendEventNow(event); });
+}
+
+// A mode change (safety.hpp), on the UI thread.
+void safetyChanged()
+{
+  if (Safety::off()) {
+    // Their teardown could meet whatever the fault left behind; their callbacks are fenced and
+    // return at once from now on.
+    (void)sceneEvents.release();
+    (void)layoutEvents.release();
+  }
+  eachDock([](SignalDock *each) { each->applySafety(); });
+}
+
+void frontendEventNow(enum obs_frontend_event event)
+{
   if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
+    // §25.2: before the run is recorded and before any dock page, read how the last session ended.
+    Safety::startup();
     recordRoadieRun();
     addMenuAction();
     startDocks();
@@ -748,6 +801,7 @@ bool obs_module_load()
   }
   blog(LOG_INFO, "[roadie-signal] native dock %s; OBS %s; Qt %s; baseline OBS 30.0.0 / Qt 6.5.3",
        ROADIE_SIGNAL_VERSION, obs_get_version_string(), qVersion());
+  Safety::onChange(safetyChanged);
   obs_frontend_add_event_callback(frontendEvent, nullptr);
   return true;
 }

@@ -1,4 +1,5 @@
 #include "scene-events.hpp"
+#include "fault-fence.hpp"
 #include "../third_party/obs-websocket-api.h"
 #include <obs-frontend-api.h>
 #include <QDateTime>
@@ -13,7 +14,8 @@ SceneEvents::SceneEvents() : session_(QUuid::createUuid().toString(QUuid::Withou
   observe(program);
   obs_source_release(program);
   heartbeat_.setInterval(5000);
-  connect(&heartbeat_, &QTimer::timeout, this, [this] { currentScene(); });
+  connect(&heartbeat_, &QTimer::timeout, this,
+          [this] { Fence::guard("SceneEvents::heartbeat", [this] { currentScene(); }); });
   heartbeat_.start();
   currentScene();
 }
@@ -30,8 +32,10 @@ SceneEvents::~SceneEvents()
 // returns; queuing this attachment would miss an immediately following cut.
 void SceneEvents::channelChanged(void *self, calldata_t *data)
 {
-  if (calldata_int(data, "channel") == 0)
-    static_cast<SceneEvents *>(self)->observe(static_cast<obs_source_t *>(calldata_ptr(data, "source")));
+  Fence::guard("SceneEvents::channelChanged", [self, data] {
+    if (calldata_int(data, "channel") == 0)
+      static_cast<SceneEvents *>(self)->observe(static_cast<obs_source_t *>(calldata_ptr(data, "source")));
+  });
 }
 
 void SceneEvents::observe(obs_source_t *source)
@@ -55,8 +59,14 @@ void SceneEvents::observe(obs_source_t *source)
   }
 }
 
-void SceneEvents::started(void *self, calldata_t *data) { static_cast<SceneEvents *>(self)->capture(data, true); }
-void SceneEvents::ended(void *self, calldata_t *data) { static_cast<SceneEvents *>(self)->capture(data, false); }
+void SceneEvents::started(void *self, calldata_t *data)
+{
+  Fence::guard("SceneEvents::started", [self, data] { static_cast<SceneEvents *>(self)->capture(data, true); });
+}
+void SceneEvents::ended(void *self, calldata_t *data)
+{
+  Fence::guard("SceneEvents::ended", [self, data] { static_cast<SceneEvents *>(self)->capture(data, false); });
+}
 
 void SceneEvents::capture(calldata_t *data, bool start)
 {

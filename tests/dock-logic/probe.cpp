@@ -1,6 +1,7 @@
 // #394 / #412: the script gate's leaving state and the crash report's compaction, without OBS.
 #include "../../src/crash-compact.hpp"
 #include "../../src/script-gate.hpp"
+#include "../../src/safety-logic.hpp"
 #include <QCoreApplication>
 #include <QThread>
 #include <cstdio>
@@ -100,11 +101,48 @@ static void compaction()
   check(!crashedBlock.contains("\r\nThread "), "nothing else sits inside the crashed thread's block");
 }
 
+// 1.2.0 (obs-plugin.md §25): the rules behind full, limited and off.
+static void safety()
+{
+  using namespace SafetyLogic;
+  const QString ours = report(3, 2); // the crashed thread names roadie-signal-core.dll
+  QString theirs = ours;
+  theirs.replace("roadie-signal-core.dll!0x7ffba22aec9d", "atkaudio-pluginforobs.dll!0x7ffb82765f4b");
+  check(crashedThreadNamesRoadie(ours), "a crash with Roadie on the crashed thread is Roadie's");
+  check(!crashedThreadNamesRoadie(theirs), "Roadie in the module list only is not Roadie's");
+  check(!crashedThreadNamesRoadie("Unhandled exception: c0000005\r\nno threads"), "a report with no crashed thread is not");
+
+  const QDateTime start = QDateTime::fromString("2026-12-10T02:00:00Z", Qt::ISODate);
+  const QDateTime after = start.addSecs(3600);
+  check(limitAfterCrash(start, "1.2.0", "1.2.0", after, ours), "Roadie's crash after the last start limits the same connector");
+  check(!limitAfterCrash(start, "1.2.0", "1.2.1", after, ours), "an update since the crash runs in full");
+  check(!limitAfterCrash(start, "1.2.0", "1.2.0", start.addSecs(-60), ours), "a crash before the last start is old news");
+  check(!limitAfterCrash(start, "1.2.0", "1.2.0", after, theirs), "another plugin's crash does not limit Roadie");
+  check(!limitAfterCrash(QDateTime(), "", "1.2.0", after, ours), "a first start with no runs does not limit");
+
+  Saved s{true, "crash", "2026-12-11T00:00:00Z", "Crash 2026-12-10 19-06-49.txt"};
+  const QJsonObject file = savedJson(s, "1.2.0");
+  check(readSaved(file, "1.2.0").limited, "a saved limit holds for its connector");
+  check(readSaved(file, "1.2.0").reason == "crash", "and keeps its reason");
+  check(!readSaved(file, "1.2.1").limited, "a different connector starts in full");
+  QJsonObject odd = file;
+  QJsonObject inner = odd.value("limited").toObject();
+  inner["reason"] = "because";
+  odd["limited"] = inner;
+  check(!readSaved(odd, "1.2.0").limited, "an unknown reason is not a limit");
+  check(savedJson(Saved{}, "1.2.0").isEmpty(), "full saves nothing");
+
+  check(allowedWhileLimited("update-plugin") && allowedWhileLimited("revert-plugin") && allowedWhileLimited("limited-mode"),
+        "limited still updates, reverts and takes a block");
+  check(!allowedWhileLimited("set-scene") && !allowedWhileLimited("obs-request"), "limited runs no OBS command");
+}
+
 int main(int argc, char **argv)
 {
   QCoreApplication app(argc, argv);
   gate();
   compaction();
+  safety();
   std::printf("%d failure(s)\n", failures);
   return failures ? 1 : 0;
 }

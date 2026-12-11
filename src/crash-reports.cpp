@@ -1,6 +1,7 @@
 #include "crash-reports.hpp"
 #include "crash-compact.hpp"
 #include "versions.hpp"
+#include "safety.hpp"
 #include <obs-module.h>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -10,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <algorithm>
 
 namespace {
 constexpr int maxReports = 3;
@@ -101,6 +103,35 @@ QString crashDirectory()
 
 void recordRoadieRun() { recordRun(); }
 
+PreviousRun previousRoadieRun()
+{
+  // recordRun returns the runs before this one, whichever is called first.
+  const QJsonArray runs = recordRun();
+  if (runs.isEmpty())
+    return {};
+  const QJsonObject last = runs.last().toObject();
+  return {QDateTime::fromString(last.value("startedAt").toString(), Qt::ISODate), last.value("connector").toString()};
+}
+
+ObsCrash newestObsCrash()
+{
+  ObsCrash crash;
+  const QString path = crashDirectory();
+  if (path.isEmpty())
+    return crash;
+  const QFileInfoList files = QDir(path).entryInfoList({QStringLiteral("*.txt")}, QDir::Files, QDir::Time);
+  if (files.isEmpty())
+    return crash;
+  QFile file(files.first().absoluteFilePath());
+  if (!file.open(QIODevice::ReadOnly))
+    return crash;
+  crash.found = true;
+  crash.fileName = files.first().fileName();
+  crash.at = files.first().lastModified().toUTC();
+  crash.text = QString::fromUtf8(file.read(readBytes));
+  return crash;
+}
+
 QString redactUserPaths(QString text)
 {
   static const QRegularExpression profile(QStringLiteral(R"(([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\r\n"]+)"),
@@ -112,14 +143,16 @@ QJsonArray recentCrashReports()
 {
   QJsonArray reports;
   const QJsonArray runs = recordRun();
-  const QString path = crashDirectory();
-  if (path.isEmpty())
-    return reports;
-  const QDir dir(path);
-  if (!dir.exists())
-    return reports;
+  // 1.2.0 (§25.3): the faults the fence caught sit beside OBS's own reports, in the same format.
+  QFileInfoList files;
+  for (const QString &path : {crashDirectory(), Safety::faultDirectory()}) {
+    if (path.isEmpty() || !QDir(path).exists())
+      continue;
+    files += QDir(path).entryInfoList({QStringLiteral("*.txt")}, QDir::Files);
+  }
+  std::sort(files.begin(), files.end(),
+            [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() > b.lastModified(); });
   const QDateTime oldest = QDateTime::currentDateTimeUtc().addDays(-maxAgeDays);
-  const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.txt")}, QDir::Files, QDir::Time);
   for (const QFileInfo &info : files) {
     if (reports.size() >= maxReports)
       break;

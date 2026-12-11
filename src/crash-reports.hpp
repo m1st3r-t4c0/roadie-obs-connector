@@ -1,4 +1,5 @@
 #pragma once
+#include <QDateTime>
 #include <QJsonArray>
 #include <QString>
 
@@ -21,3 +22,19 @@ void recordRoadieRun();
 // Exposed for tests: replaces C:\Users\<name> (either slash, any case) with
 // C:\Users\<user>.
 QString redactUserPaths(QString text);
+
+// §25.2: the OBS start before this one (from runs.json), and OBS's newest crash report. Read once, at
+// start, before any dock page loads.
+struct PreviousRun {
+  QDateTime startedAt; // invalid when there is none
+  QString connector;
+};
+PreviousRun previousRoadieRun();
+
+struct ObsCrash {
+  bool found = false;
+  QString fileName;
+  QDateTime at;
+  QString text; // the first 4 MB, unredacted: it never leaves this PC from here
+};
+ObsCrash newestObsCrash();

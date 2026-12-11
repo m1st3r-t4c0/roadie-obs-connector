@@ -1,4 +1,5 @@
 #include "obs-layout.hpp"
+#include "fault-fence.hpp"
 #include "../third_party/obs-websocket-api.h"
 #include <obs-frontend-api.h>
 #include <obs.h>
@@ -209,7 +210,7 @@ QByteArray programLayoutJson(int maxItems)
 LayoutEvents::LayoutEvents() : session_(QUuid::createUuid().toString(QUuid::WithoutBraces))
 {
   timer_.setInterval(100);
-  connect(&timer_, &QTimer::timeout, this, [this] { tick(false); });
+  connect(&timer_, &QTimer::timeout, this, [this] { Fence::guard("LayoutEvents::tick", [this] { tick(false); }); });
   timer_.start();
 }
 

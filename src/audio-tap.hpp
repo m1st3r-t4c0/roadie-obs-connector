@@ -15,6 +15,7 @@ public:
 
 private:
   static void capture(void *param, const float *magnitude, const float *peak, const float *inputPeak);
+  void captureNow(const float *magnitude, const float *peaks);
   obs_source_t *source_ = nullptr;
   obs_volmeter_t *meter_ = nullptr;
   QString uuid_;

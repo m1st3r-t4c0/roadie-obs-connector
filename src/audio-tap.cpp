@@ -1,4 +1,5 @@
 #include "audio-tap.hpp"
+#include "fault-fence.hpp"
 #include <media-io/audio-io.h>
 #include <algorithm>
 #include <cmath>
@@ -65,7 +66,14 @@ static float amplitude(float db)
 
 void AudioTap::capture(void *param, const float *magnitude, const float *peaks, const float *)
 {
-  auto &tap = *static_cast<AudioTap *>(param);
+  // §25.3: OBS's audio thread. A caught fault turns the connector off; this returns at once after.
+  auto *tap = static_cast<AudioTap *>(param);
+  Fence::guard("AudioTap::capture", [tap, magnitude, peaks] { tap->captureNow(magnitude, peaks); });
+}
+
+void AudioTap::captureNow(const float *magnitude, const float *peaks)
+{
+  auto &tap = *this;
   float peak = 0;
   float rms = 0;
   bool valid = false;

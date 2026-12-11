@@ -307,7 +307,10 @@ QJsonArray obsCommandCapabilities()
                     QStringLiteral("take-screenshot"), QStringLiteral("get-layout"), QStringLiteral("obs-request"),
                     QStringLiteral("update-plugin"),
                     // 1.1.1: update-plugin takes `target`, so the dock's Update button works.
-                    QStringLiteral("update-core"), QStringLiteral("revert-plugin")};
+                    QStringLiteral("update-core"), QStringLiteral("revert-plugin"),
+                    // 1.2.0 (obs-plugin.md §25.4): the dock can limit the connector when Roadie turned
+                    // this version off.
+                    QStringLiteral("limited-mode")};
 }
 
 QJsonObject runObsCommand(const QJsonObject &command)
