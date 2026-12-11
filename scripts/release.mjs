@@ -103,6 +103,39 @@ function whatsNew() {
   return section;
 }
 
+/** Every file a ZIP holds, as paths inside it. packageZips() writes exactly these. */
+const zipFiles = (zip) => [zip.loader, zip.core, `${zip.docs}\\INSTALL.txt`, `${zip.docs}\\LICENSE`];
+
+/**
+ * The folder tree after a correct extract, drawn from the ZIP's own paths so the names always match
+ * what it holds. Folders first, then files, as File Explorer lists them.
+ */
+function folderTree(zip) {
+  const root = {};
+  for (const path of zipFiles(zip)) {
+    let node = root;
+    for (const part of path.split('\\')) node = node[part] ??= {};
+  }
+  const lines = [`${zip.into}\\`];
+  const walk = (node, indent) => {
+    const names = Object.keys(node);
+    const folders = names.filter((n) => Object.keys(node[n]).length).sort();
+    const files = names.filter((n) => !Object.keys(node[n]).length).sort();
+    const all = [...folders, ...files];
+    all.forEach((n, i) => {
+      const last = i === all.length - 1;
+      const folder = folders.includes(n);
+      lines.push(`${indent}${last ? '└── ' : '├── '}${n}${folder ? '\\' : ''}`);
+      if (folder) walk(node[n], indent + (last ? '    ' : '│   '));
+    });
+  };
+  walk(root, '');
+  return lines;
+}
+
+/** The extra folder Windows' Extract All adds: named after the ZIP, without ".zip". */
+const extraFolder = (zip) => zip.file.replace(/\.zip$/, '');
+
 /** The steps for one ZIP, used in the release notes and as INSTALL.txt inside it. */
 function installSteps(zip) {
   return [
@@ -111,7 +144,21 @@ function installSteps(zip) {
       ? `2. Open \`${zip.into}\` in File Explorer (paste it into the address bar; create the \`plugins\` folder if it is missing).`
       : `2. Open \`${zip.into}\` in File Explorer.`,
     `3. Extract the ZIP there${zip === zips.obs30 ? ' (Windows asks for administrator permission)' : ''}. It puts \`roadie-signal.dll\` in \`${folderOf(zip.loader)}\` and \`roadie-signal-core.dll\` in \`${folderOf(zip.core)}\`.`,
+    `   **Check the path before you press Extract.** Windows' **Extract All** adds a folder named after the ZIP to the end of the path it suggests (\`${zip.into}\\${extraFolder(zip)}\`). Delete that last part, so the path is exactly \`${zip.into}\`. OBS does not look inside that extra folder, so the dock never shows up.`,
     `4. Start OBS, open **Docks → Roadie Signal** and log in to Roadie.`,
+  ];
+}
+
+/** The example tree for the release notes, with a line on the wrong layout. */
+function treeBlock(zip) {
+  return [
+    `When it is right, the Roadie files sit like this${zip === zips.obs30 ? ' (beside the rest of OBS, which stays as it is)' : ''}:`,
+    '',
+    '```text',
+    ...folderTree(zip),
+    '```',
+    '',
+    `If you see \`${zip.into}\\${extraFolder(zip)}\\\` instead, close OBS, move everything inside that folder up into \`${zip.into}\`, delete the empty \`${extraFolder(zip)}\` folder, and start OBS again.`,
   ];
 }
 
@@ -134,7 +181,7 @@ function notes() {
       ? [
           `**This release changes the OBS plugin (${previousLoader} to ${loader}), so everyone updates by hand once:**`,
           `close OBS, download the ZIP for your OBS version below, extract it into the same folder as a new install`,
-          `and let it replace both files, then start OBS. The dock's **Update** button changes only the Roadie`,
+          `(check the path first: see **New install** below) and let it replace both files, then start OBS. The dock's **Update** button changes only the Roadie`,
           `connector, never the OBS plugin.`,
           '',
           '| OBS | Extract the ZIP into |',
@@ -163,9 +210,13 @@ function notes() {
     '',
     ...installSteps(zip33),
     '',
+    ...treeBlock(zip33),
+    '',
     `### ${zip30.label}: \`${zip30.file}\``,
     '',
     ...installSteps(zip30),
+    '',
+    ...treeBlock(zip30),
     '',
     `**Tools → Roadie Signal…** then shows "OBS plugin ${loader} · Roadie connector ${version}". Never put`,
     '`roadie-signal-core.dll` beside `roadie-signal.dll`: OBS would load it as a second plugin. Portable OBS and',
@@ -190,6 +241,10 @@ function installText(zip) {
     '',
     'New install:',
     ...installSteps(zip),
+    '',
+    'When it is right, the Roadie files sit like this:',
+    '',
+    ...folderTree(zip),
     '',
     ...(loaderChanged
       ? [
@@ -220,10 +275,12 @@ function packageZips() {
       if (from) copyFileSync(from, target);
       return target;
     };
-    place(loaderDll, zip.loader);
-    place(coreDll, zip.core);
-    writeFileSync(place(null, `${zip.docs}\\INSTALL.txt`), installText(zip));
-    place(join(repo, 'LICENSE'), `${zip.docs}\\LICENSE`);
+    // Exactly zipFiles(zip), in that order: the example tree in the notes is drawn from that list.
+    const [loaderPath, corePath, installPath, licensePath] = zipFiles(zip);
+    place(loaderDll, loaderPath);
+    place(coreDll, corePath);
+    writeFileSync(place(null, installPath), installText(zip));
+    place(join(repo, 'LICENSE'), licensePath);
     const target = join(out, zip.file);
     rmSync(target, { force: true });
     // Windows' own bsdtar: forward-slash entries, which every unzip reads.

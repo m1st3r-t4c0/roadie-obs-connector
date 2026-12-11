@@ -34,14 +34,49 @@ Check your OBS version in **Help → About**, then download the ZIP for it under
 1. Close OBS.
 2. Open `C:\ProgramData\obs-studio\plugins` in File Explorer (paste it into the address bar; create the `plugins` folder if it is missing).
 3. Extract the ZIP there. It puts `roadie-signal.dll` in `roadie-signal` and `roadie-signal-core.dll` in `roadie-signal\data\core`.
+   **Check the path before you press Extract.** Windows' **Extract All** adds a folder named after the ZIP to the end of the path it suggests (`C:\ProgramData\obs-studio\plugins\roadie-signal-1.1.4-windows-x64-obs33-and-newer`). Delete that last part, so the path is exactly `C:\ProgramData\obs-studio\plugins`. OBS does not look inside that extra folder, so the dock never shows up.
 4. Start OBS, open **Docks → Roadie Signal** and log in to Roadie.
+
+When it is right, the Roadie files sit like this:
+
+```text
+C:\ProgramData\obs-studio\plugins\
+└── roadie-signal\
+    ├── data\
+    │   └── core\
+    │       └── roadie-signal-core.dll
+    ├── INSTALL.txt
+    ├── LICENSE
+    └── roadie-signal.dll
+```
+
+If you see `C:\ProgramData\obs-studio\plugins\roadie-signal-1.1.4-windows-x64-obs33-and-newer\` instead, close OBS, move everything inside that folder up into `C:\ProgramData\obs-studio\plugins`, delete the empty `roadie-signal-1.1.4-windows-x64-obs33-and-newer` folder, and start OBS again.
 
 ### OBS 30 to 32: `roadie-signal-1.1.4-windows-x64-obs30-to-32.zip`
 
 1. Close OBS.
 2. Open `C:\Program Files\obs-studio` in File Explorer.
 3. Extract the ZIP there (Windows asks for administrator permission). It puts `roadie-signal.dll` in `obs-plugins\64bit` and `roadie-signal-core.dll` in `data\obs-plugins\roadie-signal\core`.
+   **Check the path before you press Extract.** Windows' **Extract All** adds a folder named after the ZIP to the end of the path it suggests (`C:\Program Files\obs-studio\roadie-signal-1.1.4-windows-x64-obs30-to-32`). Delete that last part, so the path is exactly `C:\Program Files\obs-studio`. OBS does not look inside that extra folder, so the dock never shows up.
 4. Start OBS, open **Docks → Roadie Signal** and log in to Roadie.
+
+When it is right, the Roadie files sit like this (beside the rest of OBS, which stays as it is):
+
+```text
+C:\Program Files\obs-studio\
+├── data\
+│   └── obs-plugins\
+│       └── roadie-signal\
+│           ├── core\
+│           │   └── roadie-signal-core.dll
+│           ├── INSTALL.txt
+│           └── LICENSE
+└── obs-plugins\
+    └── 64bit\
+        └── roadie-signal.dll
+```
+
+If you see `C:\Program Files\obs-studio\roadie-signal-1.1.4-windows-x64-obs30-to-32\` instead, close OBS, move everything inside that folder up into `C:\Program Files\obs-studio`, delete the empty `roadie-signal-1.1.4-windows-x64-obs30-to-32` folder, and start OBS again.
 
 **Tools → Roadie Signal…** then shows "OBS plugin 1.0.1 · Roadie connector 1.1.4". Never put
 `roadie-signal-core.dll` beside `roadie-signal.dll`: OBS would load it as a second plugin. Portable OBS and
