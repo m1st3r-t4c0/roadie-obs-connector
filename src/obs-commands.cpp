@@ -1,6 +1,8 @@
 #include "obs-commands.hpp"
 #include "obs-layout.hpp"
 #include "obs-request.hpp"
+#include "media-session.hpp"
+#include "muffle-filter.hpp"
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <graphics/vec4.h>
@@ -302,7 +304,7 @@ bool walkItem(obs_scene_t *, obs_sceneitem_t *item, void *param)
 
 QJsonArray obsCommandCapabilities()
 {
-  return QJsonArray{QStringLiteral("set-scene"), QStringLiteral("set-source-visibility"),
+  QJsonArray list{QStringLiteral("set-scene"), QStringLiteral("set-source-visibility"),
                     QStringLiteral("set-text"), QStringLiteral("set-mute"), QStringLiteral("set-filter"),
                     QStringLiteral("take-screenshot"), QStringLiteral("get-layout"), QStringLiteral("obs-request"),
                     QStringLiteral("update-plugin"),
@@ -311,6 +313,12 @@ QJsonArray obsCommandCapabilities()
                     // 1.2.0 (obs-plugin.md §25.4): the dock can limit the connector when Roadie turned
                     // this version off.
                     QStringLiteral("limited-mode")};
+  // 1.3.0 (music-trivia.md §5.2, §10.2): the music app through Windows' media controls (Windows
+  // only, never listed on another OS), and the Roadie Muffle filter.
+  if (MediaSession::supported())
+    list.append(QStringLiteral("media-session"));
+  list.append(QStringLiteral("muffle"));
+  return list;
 }
 
 QJsonObject runObsCommand(const QJsonObject &command)
@@ -336,6 +344,13 @@ QJsonObject runObsCommand(const QJsonObject &command)
   // (t4c0, 2026-11-08).
   if (action == QLatin1String("obs-request"))
     return runObsRequest(command);
+  // 1.3.0: media-control and media-open answer later (signal-dock.cpp); these three answer now.
+  if (action == QLatin1String("media-watch"))
+    return MediaSession::watch(command);
+  if (action == QLatin1String("muffle"))
+    return Muffle::run(command);
+  if (action == QLatin1String("muffle-reset"))
+    return Muffle::reset();
   return failed("unknown-action");
 }
 

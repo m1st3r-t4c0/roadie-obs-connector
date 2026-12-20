@@ -5,6 +5,8 @@
 #include "crash-reports.hpp"
 #include "fault-fence.hpp"
 #include "safety.hpp"
+#include "media-session.hpp"
+#include "muffle-filter.hpp"
 #include <browser-panel.hpp>
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -681,6 +683,8 @@ void stopDocks()
   if (stopping)
     return;
   stopping = true;
+  // 1.3.0: the media thread stops before the pages it reports to.
+  MediaSession::stop();
 #ifdef __APPLE__
   shuttingDown = true;
   roadieSetScriptsPaused(true);
@@ -736,6 +740,9 @@ void safetyChanged()
     (void)sceneEvents.release();
     (void)layoutEvents.release();
   }
+  // 1.3.0: a limited connector takes no muffle commands, so no music is left muffled.
+  if (Safety::limited() && !Safety::off())
+    Muffle::reset();
   eachDock([](SignalDock *each) { each->applySafety(); });
 }
 
@@ -750,6 +757,10 @@ void frontendEventNow(enum obs_frontend_event event)
     warnAboutOtherCopies();
     sceneEvents = std::make_unique<SceneEvents>();
     layoutEvents = std::make_unique<LayoutEvents>();
+    // 1.3.0 (music-trivia.md §5.2): a change of song or play status goes to Roadie at once.
+    MediaSession::start([] {
+      eachDock([](SignalDock *each) { each->publishState(); });
+    });
 #ifdef __APPLE__
     if (!closeWatcher) {
       closeWatcher = new CloseWatcher;
@@ -802,6 +813,8 @@ bool obs_module_load()
   blog(LOG_INFO, "[roadie-signal] native dock %s; OBS %s; Qt %s; baseline OBS 30.0.0 / Qt 6.5.3",
        ROADIE_SIGNAL_VERSION, obs_get_version_string(), qVersion());
   Safety::onChange(safetyChanged);
+  // 1.3.0 (music-trivia.md §10.2): registered now, before OBS loads the scene collection that uses it.
+  Muffle::registerFilter();
   obs_frontend_add_event_callback(frontendEvent, nullptr);
   return true;
 }
@@ -810,4 +823,5 @@ void obs_module_unload()
 {
   obs_frontend_remove_event_callback(frontendEvent, nullptr);
   stopDocks();
+  MediaSession::stop();
 }

@@ -9,6 +9,8 @@
 #include "obs-commands.hpp"
 #include "obs-layout.hpp"
 #include "obs-request.hpp"
+#include "media-session.hpp"
+#include "muffle-filter.hpp"
 #include "versions.hpp"
 #include "stream-health.hpp"
 #include <browser-panel.hpp>
@@ -385,6 +387,7 @@ void SignalDock::navigationChangedNow(const QString &url)
     if (!Safety::limited())
       audio_.select(selectedUuid_);
     crashDeliveries_ = 0; // a reloaded page has not seen the crash reports yet
+    artSentFor_.clear(); // nor the current song's cover
   }
   emit pageChanged();
 }
@@ -544,6 +547,25 @@ void SignalDock::runCommand(const QJsonObject &command)
     result["ok"] = error.isEmpty();
     if (!error.isEmpty())
       result["error"] = error;
+  } else if (action == QLatin1String("media-control") || action == QLatin1String("media-open")) {
+    // 1.3.0: these wait on the music app (a skip is read back for up to 5 s), so the answer comes
+    // later from the media thread, and OBS's UI thread never waits.
+    QPointer<SignalDock> self(this);
+    MediaSession::Done finish = [self, result, action](const QJsonObject &outcome) mutable {
+      if (!self)
+        return;
+      result["ok"] = outcome.value("ok");
+      if (outcome.contains("error"))
+        result["error"] = outcome.value("error");
+      if (outcome.value("ok").toBool())
+        blog(LOG_INFO, "[roadie-signal] Roadie ran %s", action.toUtf8().constData());
+      self->dispatch("roadie:obs-command-result", "roadieObsCommand", result, Delivery::Hold);
+    };
+    if (action == QLatin1String("media-control"))
+      MediaSession::control(command, std::move(finish));
+    else
+      MediaSession::open(command, std::move(finish));
+    return;
   } else {
     // Scenes are searched only in OBS's own scene list, so set-scene can never select a source
     // that is not a scene; every other command reads its change back (obs-commands.cpp).
@@ -558,7 +580,8 @@ void SignalDock::runCommand(const QJsonObject &command)
     if (outcome.contains("layout"))
       result["layout"] = outcome.value("layout");
     // 1.1.0: obs-request's answer.
-    for (const char *key : {"response", "status", "comment"})
+    // 1.3.0: muffle's count of filters moved.
+    for (const char *key : {"response", "status", "comment", "filters"})
       if (outcome.contains(key))
         result[key] = outcome.value(key);
     if (outcome.value("ok").toBool())
@@ -627,10 +650,30 @@ void SignalDock::publishState()
   const QJsonObject inventory = obsInventory();
   frame["sources"] = inventory.value("sources");
   frame["filters"] = inventory.value("filters");
+  // 1.3.0 (music-trivia.md §10.2): every Roadie Muffle filter.
+  frame["muffle"] = Muffle::stateJson();
+  // 1.3.0 (§5.2): the music app, Windows only. The cover goes once per song to each page: in the
+  // first state after it was read for this track.
+  QString artFor;
+  if (MediaSession::supported()) {
+    const MediaLogic::Snapshot media = MediaSession::snapshot();
+    const bool withArt = !media.trackKey.isEmpty() && !media.art.isEmpty() && media.trackKey != artSentFor_;
+    frame["media"] = MediaLogic::mediaJson(media, withArt);
+    if (withArt)
+      artFor = media.trackKey;
+  }
   // State reaches a page only when the user chose its server under "Send OBS data to",
   // and that choice is the consent: Roadie turns sharing on without a second switch.
   frame["share"] = true;
-  dispatch("roadie:obs-state", "roadieObsState", frame);
+  // The cover is the first thing left out when the frame would be too large.
+  if (!artFor.isEmpty() && QJsonDocument(frame).toJson(QJsonDocument::Compact).size() > maxStateBytes) {
+    QJsonObject media = frame.value("media").toObject();
+    media["art"] = QJsonValue();
+    frame["media"] = media;
+    artFor.clear();
+  }
+  if (dispatch("roadie:obs-state", "roadieObsState", frame) && !artFor.isEmpty())
+    artSentFor_ = artFor;
   publishCrashReports();
 }
 

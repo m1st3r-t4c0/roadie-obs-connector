@@ -257,6 +257,17 @@ The connector is built to stop before OBS does (roadie `docs/specs/obs-plugin.md
 The connector writes `safety.json` (the saved limit, for this connector version only) and
 `faults/` (the fence's reports) in its config folder.
 
+## Music Trivia: your music app and Roadie Muffle (1.3.0)
+
+On Windows the connector reads the song playing in your own music app from Windows' media controls
+(the same thing the volume flyout and media keys use), and presses play, pause, next and previous
+for Roadie. Roadie never talks to Spotify for this. Choose the app in Roadie's Music Trivia setup.
+
+**Roadie Muffle** is an audio filter the connector adds to OBS. Add it to the source that carries
+your music (right-click the source › **Filters** › **+** › **Roadie Muffle**). An Application
+Audio Capture of the music app is best, so only the music is muffled, not your mic. It has nothing
+to set; at rest it leaves the audio as it is. Details: [docs/bridge-protocol.md](docs/bridge-protocol.md#media-and-muffle-130).
+
 ## Settings
 
 Everything lives in one window, **Tools → Roadie Signal…**:

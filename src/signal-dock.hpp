@@ -128,6 +128,10 @@ private:
   int partsCount_ = 0;
   QStringList parts_;
   QJsonArray crashReports_;
+  // 1.3.0: the track whose cover this page has had; empty after a page load.
+  QString artSentFor_;
+  // Below the server's 1 MiB request limit, with room for what the page wraps around the frame.
+  static constexpr int maxStateBytes = 768 * 1024;
   bool crashReportsRead_ = false;
   int crashDeliveries_ = 0;
   bool trustedPage_ = false;

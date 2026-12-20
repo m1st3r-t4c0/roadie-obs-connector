@@ -3,6 +3,21 @@
 Windows release packages (DLL, ZIP, checksums, build report) are checked in under
 [`releases/`](releases). Protocol details are in [docs/bridge-protocol.md](docs/bridge-protocol.md).
 
+## 1.3.0 — Music Trivia: the song in your music app, and Roadie Muffle
+
+- **Roadie can see the song playing in your own music app** on Windows: Spotify, Apple Music, a
+  browser playing YouTube Music, or any app that shows in Windows' volume flyout. The connector
+  reads the title, artist, album, cover, play status and position from Windows' media controls.
+  Roadie never talks to Spotify for this. You pick the app once in Roadie; the choice is kept.
+- **Roadie can press play, pause, next and previous** in that app, and open a playlist link in it
+  (Spotify links and `spotify:` links, Apple Music, YouTube Music and YouTube only).
+- **New audio filter: Roadie Muffle.** Add it to the source that carries your music (an Application
+  Audio Capture of the music app is best). During Music Trivia, Roadie muffles the music while chat
+  guesses and opens it up over the song. At rest it leaves the audio as it is.
+- The OBS data the dock sends to Roadie now includes the music app's song (`media`) and every Roadie
+  Muffle filter (`muffle`).
+- **Update from the dock.** This release changes only the connector, so the Update button installs it.
+
 ## 1.2.0 — the connector stops instead of OBS
 
 - **A fault in the Roadie connector turns the connector off, not OBS.** Everything OBS asks the

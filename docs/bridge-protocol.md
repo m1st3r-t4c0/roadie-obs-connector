@@ -77,6 +77,54 @@ Fields added later:
 | 1.0.0 | `core` | The running core's update state (roadie `docs/specs/obs-plugin.md` §24). |
 | 1.1.5 | `framelessCalls` | Calls into the page dropped since OBS started because OBS's browser had no page frame (#428). A number; Roadie may ignore it. |
 | 1.2.0 | `safety` | `{"mode":"full"}`, or `{"mode":"limited","reason":"crash"\|"fault"\|"blocked","since":"<ISO>","detail":"…"}` (roadie `docs/specs/obs-plugin.md` §25). Limited sends this state frame, crash reports and update answers, and nothing else into the page. Off sends nothing, so it is never reported live. |
+| 1.3.0 | `media` | The music app, read from Windows' media controls ([below](#media-and-muffle-130)). Windows only; absent on another OS. |
+| 1.3.0 | `muffle` | `{"filters":[{"source","filter"}]}`: every Roadie Muffle filter, at most 400. |
+
+### `media` and `muffle` (1.3.0)
+
+For Roadie's Music Trivia (roadie `docs/specs/music-trivia.md` §5.2, §10.2). The connector reads
+the song from the streamer's own music app through Windows' media controls
+(`GlobalSystemMediaTransportControlsSessionManager`), the same thing the volume flyout and the
+media keys use. It never calls a music service's API.
+
+```jsonc
+"media": {
+  "apps": [{ "id": "Spotify.exe", "name": "Spotify.exe" }], // every app reporting now, at most 20
+  "app": "Spotify.exe",          // the app media-watch chose; null: none chosen
+  "status": "playing",           // "playing" | "paused" | "stopped" | "none"
+  "title": "…", "artist": "…", "album": "…", // each null or at most 300 characters
+  "positionMs": 61000, "durationMs": 200000,  // null when the app does not say
+  "at": 1766246400000,           // epoch ms when the position was read
+  "trackKey": "9f3c0a1b2c3d4e5f", // 16 hex: FNV-1a 64 of "app|title|artist|album" (UTF-8)
+  "art": "data:image/jpeg;base64,…" // or null; see below
+},
+"muffle": { "filters": [{ "source": "Spotify audio", "filter": "Roadie Muffle" }] }
+```
+
+- `apps` is listed whether or not an app is chosen, so Roadie's setup card can offer them. `name`
+  is Windows' display name for a packaged app; a desktop app's id (usually its exe) otherwise.
+- `status` is `none` when no app is chosen or the chosen app has no session now; the track fields
+  are then null. While the app is between tracks (Windows' `Changing`), the last status holds.
+- `positionMs` is moved on by the time since the app last reported it while playing, so it is the
+  position at `at`. `durationMs` is null when the app gives no length.
+- `trackKey` is null with no title. A different app, title, artist or album is a different key.
+- **`art`** is the cover, scaled to at most 256 px, as a JPEG data URL of at most 40,000
+  characters. Each page gets it once per track: in the first state frame after the cover was read
+  for the current `trackKey` (usually the frame the new track arrives in; an app that sends its
+  cover a moment later gets it in the next frame), and null after that. A page that loads anew
+  gets it again. It is the first thing left out if the frame would pass 768 KB.
+- **A change goes out at once.** A new track, a new play status, a new chosen app or a cover that
+  has just been read sends a state frame then, not at the next five-second tick.
+- Every Windows media call runs on the connector's own media thread, never on OBS's UI or audio
+  thread. The thread reads the chosen app twice a second (every two seconds with none chosen),
+  and at once when Windows says the app's media or play state changed.
+
+**Roadie Muffle** is an OBS audio filter (`roadie_muffle_filter`) the connector registers. It is a
+2nd-order low-pass, then a 2nd-order high-pass (biquads, Q 0.707), per channel. Its cutoffs are
+re-aimed every 32 samples, in log frequency, so a moving cutoff never clicks; going from passing
+through to filtering, and back, crossfades over one audio block. At rest it is open (low-pass
+20000 Hz, high-pass 20 Hz) and passes the audio through untouched. `muffle` lists every instance,
+on any source, whether its eye is on or not.
 
 ## `roadie:obs-health` (0.1.8, marker `roadieObsHealth`)
 
@@ -175,6 +223,22 @@ seconds without one. A server not chosen under **Accept OBS changes from** is an
 | 1.1.0 | `obs-request` | `requestType` (an obs-websocket request name), `requestData` (optional object, at most 64 KB). |
 | 1.2.0 | `limited-mode` | `reason` (at most 300 characters). Roadie turned this connector version off (§25.4): the connector goes limited now and on later starts, until a different connector runs or the streamer turns it back on in Tools → Roadie Signal…. Runs whatever **Accept OBS changes from** says; a page can limit the connector, never undo it. |
 
+| 1.3.0 | `media-watch` | `app`: an AppUserModelId from `media.apps` (at most 256 characters), or null for none. Saved in the plugin's `settings.json` (`mediaApp`), so it survives a restart. |
+| 1.3.0 | `media-control` | `control`: `play`, `pause`, `next` or `previous`, to the chosen app. Read back before answering: `play` and `pause` when `media.status` matches within 3 s (already there answers at once; `pause` also accepts `stopped`), `next` and `previous` when `trackKey` changes within 5 s. Errors `no-app`, `not-running` (the app has no session), `unsupported` (the app refused it), `no-change`. |
+| 1.3.0 | `media-open` | `url`. Opened with Windows' own handler (`ShellExecute`), so the music app starts that playlist. Only `spotify:` URIs (letters, digits and `: _ - .`) and `https://` links to `open.spotify.com`, `music.apple.com`, `music.youtube.com` or `www.youtube.com` (no user info, no port but 443, at most 2048 characters); anything else is `not-allowed`. `open-failed` when Windows has no handler for it. |
+| 1.3.0 | `muffle` | `lowFrom`, `lowTo`, `highFrom`, `highTo` (Hz, clamped to 20–20000), `durationMs` (0–120000). Every Roadie Muffle filter moves its low-pass from `lowFrom` to `lowTo` and its high-pass from `highFrom` to `highTo` over `durationMs`, on its own clock, in log frequency, then holds. Answers `{"ok":true,"filters":n}`; `no-filter` when there is none. |
+| 1.3.0 | `muffle-reset` | Every Roadie Muffle filter opens at once (low-pass 20000 Hz, high-pass 20 Hz). |
+
+Capabilities: `media-session` (Windows only, never listed on another OS) covers `media-watch`,
+`media-control` and `media-open`; `muffle` covers `muffle` and `muffle-reset`. On another OS the
+media commands answer `unsupported`. A connector that goes limited (1.2.0) opens every Roadie
+Muffle filter, and answers these commands `limited` like Roadie's other OBS commands.
+
+`media-control` and `media-open` **answer later**: the media thread does the work, and the answer
+comes when it is done, so OBS never waits. A skip can take up to 5 s to read back, longer than the
+four seconds the page waits before restoring its title: the page should keep the title (or at
+least keep listening for the `id`) for `media-control` until the answer, up to about 6 s.
+
 The 0.3.0 commands **read the change back before answering**, so `"ok": true` means OBS holds the
 new value. A source in a group inside the scene is found too (`obs_scene_find_source_recursive`).
 
@@ -190,7 +254,8 @@ to Roadie with the step's one-use ticket.
 Errors: `no-such-scene`, `no-such-source`, `no-such-filter`, `not-a-text-source`, `text-from-file`,
 `not-an-audio-input`, `not-applied`, `bad-command`, `unknown-action`, `commands-off`, `not-live`, `limited` (1.2.0: the
 connector is limited, and only `update-plugin`, `revert-plugin` and `limited-mode` run),
-`no-picture` (no video or no size), `not-rendered`, `not-encoded`.
+`no-picture` (no video or no size), `not-rendered`, `not-encoded`, and from 1.3.0 `no-app`,
+`not-running`, `unsupported`, `no-change`, `not-allowed`, `open-failed` and `no-filter`.
 
 `get-layout` answers with `layout`, the same shape `roadie:obs-layout` carries (below), for up to
 400 items. It reads OBS's lists only; nothing is rendered and nothing changes.
