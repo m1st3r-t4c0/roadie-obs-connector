@@ -1,0 +1,12 @@
+{
+  "obsVersion": "30.0.0",
+  "qtVersion": "6.5.3",
+  "compiler": "MSVC 19.44.35229.0",
+  "origin": "https://dashboard.roadie.gg",
+  "stagingOrigin": "https://staging.roadie.gg",
+  "dllSha256": "e0bedd9d632cdd5d3e2b56aa7faffeae8bb2591519b21dfcc1ab36cd2104068b",
+  "coreSha256": "650c7cbfcefa5880fdb53943bc9c59722878d0f3451ac90d6cc492a30abeb201",
+  "sourceCommit": "3d2b2886d5142f048a7c9edc8c329618ad8c7935",
+  "sourceDirty": false,
+  "obsDllSha256": "841151f250d159b3839b3465406b65f7d7a36d0091964912debb7367cd630171"
+}
