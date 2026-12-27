@@ -19,6 +19,7 @@
 #endif
 
 #include "media-session.hpp"
+#include "media-reading.hpp"
 #include "fault-fence.hpp"
 #include <obs-module.h>
 #include <QCoreApplication>
@@ -86,14 +87,8 @@ void saveWatched(const QString &app)
 namespace wmc = winrt::Windows::Media::Control;
 using Session = wmc::GlobalSystemMediaTransportControlsSession;
 using Manager = wmc::GlobalSystemMediaTransportControlsSessionManager;
-using Status = wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
 QString fromH(const winrt::hstring &value) { return QString::fromWCharArray(value.c_str(), static_cast<int>(value.size())); }
-
-template <typename Duration> int64_t toMs(Duration value)
-{
-  return std::chrono::duration_cast<std::chrono::milliseconds>(value).count();
-}
 
 struct Request {
   enum Kind { Control, Open } kind;
@@ -103,7 +98,12 @@ struct Request {
 
 class Worker {
 public:
-  void start() { thread_ = std::thread([this] { run(); }); }
+  // This thread is ours, not OBS's or Qt's, so nothing else fences it: a fault here turns the
+  // connector off, and OBS keeps running (fault-fence.hpp; roadie to-do #494).
+  void start()
+  {
+    thread_ = std::thread([this] { Fence::guard("MediaSession::worker", [this] { run(); }); });
+  }
 
   void stop()
   {
@@ -219,9 +219,10 @@ private:
     try {
       // Packaged apps (the Store's Spotify, Apple Music) have a display name; a desktop app's id is
       // usually its exe, which is name enough.
-      name = fromH(winrt::Windows::ApplicationModel::AppInfo::GetFromAppUserModelId(winrt::hstring(id.toStdWString()))
-                       .DisplayInfo()
-                       .DisplayName());
+      const auto info = winrt::Windows::ApplicationModel::AppInfo::GetFromAppUserModelId(winrt::hstring(id.toStdWString()));
+      const auto display = info ? info.DisplayInfo() : nullptr;
+      if (display)
+        name = fromH(display.DisplayName());
     } catch (...) {
     }
     if (name.isEmpty())
@@ -251,11 +252,15 @@ private:
     if (!reference)
       return QString();
     const IRandomAccessStreamWithContentType stream = reference.OpenReadAsync().get();
+    if (!stream)
+      return QString();
     const uint64_t size = stream.Size();
     if (size == 0 || size > 16u * 1024u * 1024u)
       return QString();
     Buffer buffer(static_cast<uint32_t>(size));
     const IBuffer read = stream.ReadAsync(buffer, static_cast<uint32_t>(size), InputStreamOptions::None).get();
+    if (!read)
+      return QString();
     const QByteArray bytes(reinterpret_cast<const char *>(read.data()), static_cast<int>(read.Length()));
     return MediaLogic::encodeArt(bytes);
   }
@@ -270,7 +275,11 @@ private:
     next.at = nowMs();
     Session found{nullptr};
     if (manager_) {
-      for (const Session &session : manager_.GetSessions()) {
+      const auto sessions = manager_.GetSessions();
+      for (uint32_t i = 0; sessions && i < sessions.Size(); ++i) {
+        const Session session = sessions.GetAt(i);
+        if (!session)
+          continue;
         const QString id = fromH(session.SourceAppUserModelId());
         if (id.isEmpty() || id.size() > MediaLogic::maxAppId)
           continue;
@@ -293,17 +302,11 @@ private:
 
   void read(const Session &session, MediaLogic::Snapshot &next)
   {
-    const Status status = session.GetPlaybackInfo().PlaybackStatus();
-    if (status == Status::Playing)
-      status_ = QStringLiteral("playing");
-    else if (status == Status::Paused)
-      status_ = QStringLiteral("paused");
-    else if (status != Status::Changing || status_.isEmpty())
-      status_ = QStringLiteral("stopped");
-    // Changing (between tracks) keeps the last status, so a skip is not reported as a stop.
+    status_ = MediaReading::statusOf(session, status_);
     next.status = status_;
 
-    const auto properties = session.TryGetMediaPropertiesAsync().get();
+    const auto asked = session.TryGetMediaPropertiesAsync();
+    const wmc::GlobalSystemMediaTransportControlsSessionMediaProperties properties = asked ? asked.get() : nullptr;
     if (properties) {
       next.title = MediaLogic::field(fromH(properties.Title()));
       next.artist = MediaLogic::field(fromH(properties.Artist()));
@@ -311,22 +314,11 @@ private:
     }
     next.trackKey = MediaLogic::trackKey(next.app, next.title, next.artist, next.album);
 
-    const auto timeline = session.GetTimelineProperties();
-    const int64_t duration = toMs(timeline.EndTime() - timeline.StartTime());
-    int64_t position = toMs(timeline.Position() - timeline.StartTime());
-    // Apps report the position now and then; while playing it has moved on since.
-    const auto updated = timeline.LastUpdatedTime();
-    if (status_ == QLatin1String("playing") && updated.time_since_epoch().count() != 0) {
-      const int64_t since = toMs(winrt::clock::now() - updated);
-      if (since > 0 && since < 24 * 3600 * 1000)
-        position += since;
-    }
-    next.hasDuration = duration > 0;
-    next.durationMs = next.hasDuration ? duration : 0;
-    if (next.hasDuration)
-      position = std::min(position, duration);
-    next.hasPosition = next.hasDuration || position > 0;
-    next.positionMs = std::max<int64_t>(0, position);
+    const MediaReading::Timeline timeline = MediaReading::timelineOf(session, status_ == QLatin1String("playing"));
+    next.hasDuration = timeline.hasDuration;
+    next.durationMs = timeline.durationMs;
+    next.hasPosition = timeline.hasPosition;
+    next.positionMs = timeline.positionMs;
     next.at = nowMs();
 
     // The cover is read once per track. Apps often send it a moment after the title, so it is

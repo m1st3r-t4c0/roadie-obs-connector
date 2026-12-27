@@ -1,6 +1,7 @@
 // 1.3.0 (music-trivia.md §5.2, §10.2): the muffle math, the media-open allowlist and the state JSON,
 // without OBS or a music app.
 #include "../../src/media-logic.hpp"
+#include "../../src/media-reading.hpp"
 #include "../../src/muffle-logic.hpp"
 #include <QBuffer>
 #include <QCoreApplication>
@@ -20,7 +21,7 @@ static void check(bool ok, const char *what)
     ++failures;
 }
 
-static bool near(double a, double b, double tolerance) { return std::fabs(a - b) <= tolerance; }
+static bool isNear(double a, double b, double tolerance) { return std::fabs(a - b) <= tolerance; }
 
 static double db(double gain) { return 20.0 * std::log10(gain); }
 
@@ -29,21 +30,21 @@ static void muffleMath()
   using namespace MuffleLogic;
   const double rate = 48000.0;
   const Coefficients lp = lowPass(1000.0, rate);
-  check(near(gainAt(lp, 1.0, rate), 1.0, 1e-3), "low-pass passes DC at unity");
-  check(near(db(gainAt(lp, 1000.0, rate)), -3.01, 0.05), "low-pass is -3 dB at its cutoff (Q 0.707)");
+  check(isNear(gainAt(lp, 1.0, rate), 1.0, 1e-3), "low-pass passes DC at unity");
+  check(isNear(db(gainAt(lp, 1000.0, rate)), -3.01, 0.05), "low-pass is -3 dB at its cutoff (Q 0.707)");
   check(db(gainAt(lp, 8000.0, rate)) < -30.0, "low-pass at 1 kHz cuts 8 kHz by more than 30 dB");
   const Coefficients hp = highPass(1000.0, rate);
   check(gainAt(hp, 1.0, rate) < 1e-5, "high-pass blocks DC");
-  check(near(db(gainAt(hp, 1000.0, rate)), -3.01, 0.05), "high-pass is -3 dB at its cutoff");
-  check(near(gainAt(hp, 20000.0, rate), 1.0, 0.01), "high-pass passes the top at unity");
+  check(isNear(db(gainAt(hp, 1000.0, rate)), -3.01, 0.05), "high-pass is -3 dB at its cutoff");
+  check(isNear(gainAt(hp, 20000.0, rate), 1.0, 0.01), "high-pass passes the top at unity");
   check(usableHz(20000.0, 32000.0) < 16000.0, "a cutoff is held below Nyquist");
 
-  check(near(sweep(200.0, 20000.0, 50.0, 100.0), 2000.0, 1e-6), "halfway in time is halfway in pitch");
-  check(near(sweep(200.0, 20000.0, 0.0, 100.0), 200.0, 1e-9), "a sweep starts at from");
-  check(near(sweep(200.0, 20000.0, 100.0, 100.0), 20000.0, 1e-9), "a sweep ends at to");
-  check(near(sweep(200.0, 20000.0, 500.0, 100.0), 20000.0, 1e-9), "a sweep holds at to afterwards");
-  check(near(sweep(200.0, 500.0, 10.0, 0.0), 500.0, 1e-9), "durationMs 0 is a jump to to");
-  check(near(clampHz(5.0), 20.0, 0) && near(clampHz(99999.0), 20000.0, 0) && near(clampHz(NAN), 20000.0, 0),
+  check(isNear(sweep(200.0, 20000.0, 50.0, 100.0), 2000.0, 1e-6), "halfway in time is halfway in pitch");
+  check(isNear(sweep(200.0, 20000.0, 0.0, 100.0), 200.0, 1e-9), "a sweep starts at from");
+  check(isNear(sweep(200.0, 20000.0, 100.0, 100.0), 20000.0, 1e-9), "a sweep ends at to");
+  check(isNear(sweep(200.0, 20000.0, 500.0, 100.0), 20000.0, 1e-9), "a sweep holds at to afterwards");
+  check(isNear(sweep(200.0, 500.0, 10.0, 0.0), 500.0, 1e-9), "durationMs 0 is a jump to to");
+  check(isNear(clampHz(5.0), 20.0, 0) && isNear(clampHz(99999.0), 20000.0, 0) && isNear(clampHz(NAN), 20000.0, 0),
         "cutoffs are clamped to 20..20000 Hz");
 
   Ramp ramp;
@@ -53,11 +54,11 @@ static void muffleMath()
   ramp.highTo = 20.0;
   ramp.durationMs = 1000.0;
   ramp.startNs = 1000000000ull;
-  check(near(ramp.lowAt(ramp.startNs), 400.0, 1e-9) && near(ramp.highAt(ramp.startNs), 300.0, 1e-9),
+  check(isNear(ramp.lowAt(ramp.startNs), 400.0, 1e-9) && isNear(ramp.highAt(ramp.startNs), 300.0, 1e-9),
         "a ramp starts at its from values");
-  check(near(ramp.lowAt(ramp.startNs + 500000000ull), std::sqrt(400.0 * 20000.0), 1e-6),
+  check(isNear(ramp.lowAt(ramp.startNs + 500000000ull), std::sqrt(400.0 * 20000.0), 1e-6),
         "a ramp is on its own clock, in log frequency");
-  check(near(ramp.lowAt(ramp.startNs - 1), 400.0, 1e-9), "a clock before the start reads the start");
+  check(isNear(ramp.lowAt(ramp.startNs - 1), 400.0, 1e-9), "a clock before the start reads the start");
   const Ramp rest;
   check(isOpen(rest.lowAt(0), rest.highAt(0)), "a filter at rest is open");
 
@@ -89,7 +90,7 @@ static void muffleMath()
         peak = std::max(peak, std::fabs(static_cast<double>(one[0][i])));
   }
   check(peak < 0.5 * 0.05, "a 4 kHz tone through a 400 Hz low-pass drops below -26 dB");
-  check(near(muffled.currentLow(), 400.0, 1e-9), "the chain remembers where its cutoff is");
+  check(isNear(muffled.currentLow(), 400.0, 1e-9), "the chain remembers where its cutoff is");
 
   // A cutoff swept across a block makes no click: sample to sample, the output never jumps by more
   // than the input's own largest step plus a small margin.
@@ -278,12 +279,58 @@ static void stateJson()
         "muffle lists every filter by source and filter name");
 }
 
+#ifdef _WIN32
+// 1.3.1 (roadie to-do #494): an app that is closing. Windows still lists it, and answers null for
+// everything asked of it. 1.3.0 used the null timeline, and OBS crashed.
+namespace wmc = winrt::Windows::Media::Control;
+struct ClosingSession : winrt::implements<ClosingSession, wmc::IGlobalSystemMediaTransportControlsSession> {
+  winrt::hstring SourceAppUserModelId() { return L"Spotify.exe"; }
+  winrt::Windows::Foundation::IAsyncOperation<wmc::GlobalSystemMediaTransportControlsSessionMediaProperties>
+  TryGetMediaPropertiesAsync() { return nullptr; }
+  wmc::GlobalSystemMediaTransportControlsSessionTimelineProperties GetTimelineProperties() { return nullptr; }
+  wmc::GlobalSystemMediaTransportControlsSessionPlaybackInfo GetPlaybackInfo() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryPlayAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryPauseAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryStopAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryRecordAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryFastForwardAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryRewindAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TrySkipNextAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TrySkipPreviousAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryChangeChannelUpAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryChangeChannelDownAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryTogglePlayPauseAsync() { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryChangeAutoRepeatModeAsync(winrt::Windows::Media::MediaPlaybackAutoRepeatMode) { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryChangePlaybackRateAsync(double) { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryChangeShuffleActiveAsync(bool) { return nullptr; }
+  winrt::Windows::Foundation::IAsyncOperation<bool> TryChangePlaybackPositionAsync(int64_t) { return nullptr; }
+  winrt::event_token TimelinePropertiesChanged(const winrt::Windows::Foundation::TypedEventHandler<MediaReading::Session, wmc::TimelinePropertiesChangedEventArgs> &) { return {}; }
+  void TimelinePropertiesChanged(const winrt::event_token &) {}
+  winrt::event_token PlaybackInfoChanged(const winrt::Windows::Foundation::TypedEventHandler<MediaReading::Session, wmc::PlaybackInfoChangedEventArgs> &) { return {}; }
+  void PlaybackInfoChanged(const winrt::event_token &) {}
+  winrt::event_token MediaPropertiesChanged(const winrt::Windows::Foundation::TypedEventHandler<MediaReading::Session, wmc::MediaPropertiesChangedEventArgs> &) { return {}; }
+  void MediaPropertiesChanged(const winrt::event_token &) {}
+};
+
+static void closingApp()
+{
+  const auto session = winrt::make<ClosingSession>().as<MediaReading::Session>();
+  const MediaReading::Timeline timeline = MediaReading::timelineOf(session, true);
+  check(!timeline.hasPosition && !timeline.hasDuration, "a closing app with no timeline: position and length unknown");
+  check(MediaReading::statusOf(session, "playing") == "playing", "a closing app with no status keeps the last one");
+  check(MediaReading::statusOf(session, "") == "stopped", "a closing app with no status and no last one is stopped");
+}
+#endif
+
 int main(int argc, char **argv)
 {
   QCoreApplication app(argc, argv);
   muffleMath();
   allowlist();
   stateJson();
+#ifdef _WIN32
+  closingApp();
+#endif
   std::printf("%s (%d failed)\n", failures ? "FAILED" : "ALL PASSED", failures);
   return failures ? 1 : 0;
 }

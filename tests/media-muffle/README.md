@@ -9,6 +9,8 @@ checked without a music app (roadie `docs/specs/music-trivia.md` §5.2, §10.2):
 - **The media-open allowlist:** Spotify URIs and the four https music sites only.
 - **The `media` and `muffle` state objects:** field names, nulls, 300-character fields, the 16-hex
   track key, the cover only when asked for and only within 40,000 characters, at most 20 apps.
+- **A closing music app (1.3.1, #494):** a session that answers null for its timeline and playback
+  info reads as unknown, and does not crash. Windows only.
 
 Configure with the same `CMAKE_PREFIX_PATH` as the plugin (Qt 6.5.3 from the pinned SDK), build
 Release, and run `media-muffle-probe.exe` with Qt's `bin` first in PATH. It opens no window.

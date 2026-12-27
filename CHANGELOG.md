@@ -3,6 +3,18 @@
 Windows release packages (DLL, ZIP, checksums, build report) are checked in under
 [`releases/`](releases). Protocol details are in [docs/bridge-protocol.md](docs/bridge-protocol.md).
 
+## 1.3.1 — no more OBS crash from the music app reader
+
+- **Fixed: OBS could crash on Windows while a music app was closing or changing track** (Roadie #494).
+  Windows can list an app and then answer nothing about its song. The connector used that empty
+  answer, and OBS crashed. Now the song's position and length are unknown for that moment, and the
+  connector reads them again on its next pass.
+- **A fault in the music app reader now turns the connector off, not OBS.** The reader runs on its
+  own thread, which the protection added in 1.2.0 did not cover.
+- **Roadie's OBS actions come back on by themselves** when you update, if a crash in 1.3.0 turned
+  them off.
+- **Update from the dock.** This release changes only the connector, so the Update button installs it.
+
 ## 1.3.0 — Music Trivia: the song in your music app, and Roadie Muffle
 
 - **Roadie can see the song playing in your own music app** on Windows: Spotify, Apple Music, a
