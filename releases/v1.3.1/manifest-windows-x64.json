@@ -1,0 +1,8 @@
+{
+  "version": "1.3.1",
+  "platform": "windows-x64",
+  "file": "roadie-signal-core-windows-x64.dll",
+  "sha256": "32695e934e76078bb4c5e1226447e7d35416dfabcc25f37ff768ec94db90dd2e",
+  "bytes": 419840,
+  "minObs": "30.0.0"
+}

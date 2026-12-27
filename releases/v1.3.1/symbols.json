@@ -1,0 +1,14 @@
+{
+  "roadie-signal.dll": {
+    "pdb": "roadie-signal.pdb",
+    "signature": "DC6452C3E0FB4DAE90BED7485E4A924B2",
+    "dllSha256": "b2dcc0f3c0b1704979c14c1c7cc2197e2353c04dd3415af28d99c41cede18abb",
+    "pdbSha256": "c4bb386607cbed1cf55ce320aa9734e9af88639b003fb24e9f83b8dd9e3af55a"
+  },
+  "roadie-signal-core.dll": {
+    "pdb": "roadie-signal-core.pdb",
+    "signature": "9B1AE3D0AD324CE8AB6A562B8B3BFF902",
+    "dllSha256": "32695e934e76078bb4c5e1226447e7d35416dfabcc25f37ff768ec94db90dd2e",
+    "pdbSha256": "53ea090de069bc7c8c2820120b42c8261b93c5bd9109bfd4f9547522c3091e91"
+  }
+}
